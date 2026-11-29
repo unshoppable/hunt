@@ -1,53 +1,103 @@
-//! Files a prompt attaches that are not images (spreadsheets, PDFs, logs): copied into `.hunt/attachments/` of the
-//! session's worktree, where the agent reads them by the path the prompt names. The file sync leaves `.hunt/` out, so a
-//! remote session's VM gets the attachments a prompt names just before the prompt (`named_in`).
+//! Files and folders a prompt attaches that are not images (spreadsheets, PDFs, logs, a folder of exports): copied into
+//! `.hunt/attachments/` of the session's worktree, where the agent reads them by the path the prompt names. The file
+//! sync leaves `.hunt/` out, so a remote session's VM gets the attachments a prompt names just before the prompt
+//! (`named_in`).
 
 use std::path::{Path, PathBuf};
 
 /// The worktree-relative folder that holds the attached files.
 pub const ATTACHMENTS_DIR: &str = ".hunt/attachments";
 
-/// Copies the regular files among `paths` (absolute) into `.hunt/attachments/` of `worktree` and returns their
-/// worktree-relative paths, in order; folders and missing files are left out. A name taken by other content gets a
-/// number (`report-2.xlsx`); a file with the same content as the one there reuses it.
+/// The folders an attached folder is copied without, at any depth.
+const SKIPPED_FOLDERS: [&str; 2] = [".git", "node_modules"];
+
+/// Copies the regular files and the folders among `paths` (absolute) into `.hunt/attachments/` of `worktree` and
+/// returns their worktree-relative paths, in order; missing paths and folders without a file are left out. A folder
+/// is copied with the files below it (`files_below`); a file counts as the one file at the empty path below itself. A name taken by other content gets a number (`report-2.xlsx`);
+/// a file or folder with the same content as the one there reuses it.
 pub fn attach(worktree: &Path, paths: &[String]) -> Result<Vec<String>, String> {
     let folder = worktree.join(ATTACHMENTS_DIR);
     let mut attached = Vec::new();
     for path in paths {
         let source = Path::new(path);
-        if !source.is_file() {
+        let Some(name) = source.file_name().and_then(|name| name.to_str()) else { continue };
+        let files = if source.is_file() { vec![PathBuf::new()] } else { files_below(source) };
+        if files.is_empty() {
             continue;
         }
-        let Some(name) = source.file_name().and_then(|name| name.to_str()) else { continue };
-        std::fs::create_dir_all(&folder).map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
-        let bytes = std::fs::read(source).map_err(|error| format!("failed to read {path}: {error}"))?;
-        let target_name = free_name(&folder, name, &bytes);
+        let target_name = free_name(&folder, name, |candidate| !exists(candidate) || has_same_files(source, candidate, &files));
         let target = folder.join(&target_name);
-        if !target.exists() {
-            std::fs::write(&target, &bytes).map_err(|error| format!("failed to copy {path} into the worktree: {error}"))?;
+        if !exists(&target) {
+            for file in &files {
+                let (from, to) = (below(source, file), below(&target, file));
+                let parent = to.parent().unwrap_or(&folder);
+                std::fs::create_dir_all(parent).map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+                std::fs::copy(&from, &to).map_err(|error| format!("failed to copy {} into the worktree: {error}", from.display()))?;
+            }
         }
         attached.push(format!("{ATTACHMENTS_DIR}/{target_name}"));
     }
     Ok(attached)
 }
 
-/// The worktree-relative paths of the attached files of `worktree` that `text` names.
+/// The worktree-relative paths of the attached files of `worktree` that `text` names, those below an attached folder
+/// it names included.
 pub fn named_in(worktree: &Path, text: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(worktree.join(ATTACHMENTS_DIR)) else { return Vec::new() };
     let mut named: Vec<String> = entries
         .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_file()))
-        .filter_map(|entry| entry.file_name().to_str().map(|name| format!("{ATTACHMENTS_DIR}/{name}")))
-        .filter(|path| text.contains(path.as_str()))
+        .filter_map(|entry| Some((entry.path(), format!("{ATTACHMENTS_DIR}/{}", entry.file_name().to_str()?))))
+        .filter(|(_, path)| text.contains(path.as_str()))
+        .flat_map(|(entry, path)| {
+            if entry.is_file() {
+                return vec![path];
+            }
+            files_below(&entry).iter().filter_map(|file| Some(format!("{path}/{}", file.to_str()?))).collect()
+        })
         .collect();
     named.sort();
     named
 }
 
-/// The name in `folder` for a file `name` with the content `bytes`: `name` itself while it is free or holds the same
-/// content, else the first free or equal `<stem>-<n>.<extension>` from 2 on.
-fn free_name(folder: &Path, name: &str, bytes: &[u8]) -> String {
-    let fits = |candidate: &PathBuf| std::fs::read(candidate).map_or(!candidate.exists(), |existing| existing == bytes);
+/// The regular files below `folder`, relative to it and sorted; symlinks and the `SKIPPED_FOLDERS` are left out.
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    fn collect(folder: &Path, relative: &Path, files: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(folder.join(relative)) else { return };
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let Ok(file_type) = entry.file_type() else { continue };
+            let path = relative.join(entry.file_name());
+            if file_type.is_file() {
+                files.push(path);
+            } else if file_type.is_dir() && !SKIPPED_FOLDERS.iter().any(|skipped| entry.file_name() == *skipped) {
+                collect(folder, &path, files);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(folder, Path::new(""), &mut files);
+    files.sort();
+    files
+}
+
+/// The path of `file` below `root`; `root` itself for the empty path an attached file has as its one file.
+fn below(root: &Path, file: &Path) -> PathBuf {
+    if file.as_os_str().is_empty() { root.to_path_buf() } else { root.join(file) }
+}
+
+/// Whether anything is at `path`, a dangling symlink included.
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Whether `target` holds exactly the `files` of `source` (relative to both) with the same content.
+fn has_same_files(source: &Path, target: &Path, files: &[PathBuf]) -> bool {
+    let is_same_kind = if source.is_file() { target.is_file() } else { target.is_dir() && files_below(target) == files };
+    is_same_kind && files.iter().all(|file| matches!((std::fs::read(below(source, file)), std::fs::read(below(target, file))), (Ok(from), Ok(to)) if from == to))
+}
+
+/// The name in `folder` for an attachment `name`: `name` itself while the path there `fits` (it is free or holds the
+/// same content), else the first fitting `<stem>-<n>.<extension>` from 2 on.
+fn free_name(folder: &Path, name: &str, fits: impl Fn(&Path) -> bool) -> String {
     if fits(&folder.join(name)) {
         return name.to_string();
     }
@@ -69,13 +119,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn attach_copies_files_and_skips_folders_and_missing_ones() {
+    fn attach_copies_files_and_skips_empty_folders_and_missing_ones() {
         let source = tempfile::tempdir().unwrap();
         let worktree = tempfile::tempdir().unwrap();
         let sheet = source.path().join("Nacht 0126.xlsx");
         std::fs::write(&sheet, [1u8, 2, 3]).unwrap();
-        let paths: Vec<String> =
-            [source.path().to_path_buf(), source.path().join("gone.csv"), sheet.clone()].iter().map(|path| path.to_string_lossy().into_owned()).collect();
+        let empty = source.path().join("empty");
+        std::fs::create_dir_all(empty.join("nested")).unwrap();
+        let paths: Vec<String> = [empty, source.path().join("gone.csv"), sheet.clone()].iter().map(|path| path.to_string_lossy().into_owned()).collect();
 
         let attached = attach(worktree.path(), &paths).unwrap();
 
@@ -99,6 +150,44 @@ mod tests {
         assert_eq!(attach(worktree.path(), &paths(&second)).unwrap(), vec![".hunt/attachments/report-2.csv".to_string()]);
         assert_eq!(attach(worktree.path(), &paths(&first)).unwrap(), vec![".hunt/attachments/report.csv".to_string()]);
         assert_eq!(std::fs::read_to_string(worktree.path().join(".hunt/attachments/report-2.csv")).unwrap(), "2");
+    }
+
+    #[test]
+    fn attach_copies_a_folder_with_its_files_and_numbers_other_content() {
+        let source = tempfile::tempdir().unwrap();
+        let worktree = tempfile::tempdir().unwrap();
+        let exports = source.path().join("exports");
+        for file in ["a.csv", "2026/b.csv", "node_modules/pkg/index.js", ".git/HEAD"] {
+            std::fs::create_dir_all(exports.join(file).parent().unwrap()).unwrap();
+            std::fs::write(exports.join(file), file).unwrap();
+        }
+        let paths = vec![exports.to_string_lossy().into_owned()];
+
+        assert_eq!(attach(worktree.path(), &paths).unwrap(), vec![".hunt/attachments/exports".to_string()]);
+        let copy = worktree.path().join(".hunt/attachments/exports");
+        assert_eq!(files_below(&copy), vec![PathBuf::from("2026/b.csv"), PathBuf::from("a.csv")]);
+        assert_eq!(std::fs::read_to_string(copy.join("2026/b.csv")).unwrap(), "2026/b.csv");
+        assert!(!copy.join("node_modules").exists() && !copy.join(".git").exists());
+
+        assert_eq!(attach(worktree.path(), &paths).unwrap(), vec![".hunt/attachments/exports".to_string()]);
+        std::fs::write(exports.join("a.csv"), "changed").unwrap();
+        assert_eq!(attach(worktree.path(), &paths).unwrap(), vec![".hunt/attachments/exports-2".to_string()]);
+        assert_eq!(std::fs::read_to_string(worktree.path().join(".hunt/attachments/exports-2/a.csv")).unwrap(), "changed");
+    }
+
+    #[test]
+    fn named_in_lists_the_files_of_a_folder_a_text_mentions() {
+        let worktree = tempfile::tempdir().unwrap();
+        let folder = worktree.path().join(ATTACHMENTS_DIR);
+        std::fs::create_dir_all(folder.join("exports/2026")).unwrap();
+        std::fs::create_dir_all(folder.join("other")).unwrap();
+        for name in ["exports/a.csv", "exports/2026/b.csv", "other/c.csv"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+
+        let named = named_in(worktree.path(), "see `/home/agent/app/.hunt/attachments/exports`");
+
+        assert_eq!(named, vec![".hunt/attachments/exports/2026/b.csv".to_string(), ".hunt/attachments/exports/a.csv".to_string()]);
     }
 
     #[test]

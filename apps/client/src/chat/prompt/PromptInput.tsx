@@ -133,7 +133,7 @@ export function PromptInput({
   /** Element whose area takes dropped files as attachments; the box itself without it. */
   dropZoneRef?: RefObject<HTMLElement | null>;
   /**
-   * Copies dropped files that are not images to where the agent reads them and resolves with the paths the prompt names
+   * Copies dropped folders and files that are not images to where the agent reads them and resolves with the paths the prompt names
    * them by; without it the box takes dropped images only.
    */
   onAttachFiles?: (paths: string[]) => Promise<string[]>;
@@ -204,7 +204,7 @@ export function PromptInput({
         return;
       }
       void onAttachFiles(others).then(
-        (paths) => (paths.length ? addFileReferences(paths) : setDropError("Folders cannot be attached, only files.")),
+        (paths) => (paths.length ? addFileReferences(paths) : setDropError("Nothing was attached: a dropped folder holds no files.")),
         (error: unknown) => setDropError(String(error)),
       );
     },
@@ -405,7 +405,7 @@ export function PromptInput({
         >
           {isDropTarget ? (
             <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-(--surface-input)/90 text-sm text-neutral-200">
-              {onAttachFiles ? "Drop files to attach them" : "Drop images to attach them"}
+              {onAttachFiles ? "Drop files or folders to attach them" : "Drop images to attach them"}
             </div>
           ) : null}
           {annotations.length ? (

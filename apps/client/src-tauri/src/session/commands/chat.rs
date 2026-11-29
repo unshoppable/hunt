@@ -198,15 +198,15 @@ pub fn image_files(paths: Vec<String>) -> Vec<Screenshot> {
     screenshots::image_files(&paths)
 }
 
-/// The regular files among `paths` (e.g. files dropped into the start view), in the given order; folders and paths
-/// that do not exist are left out.
+/// The files and folders among `paths` (e.g. dropped into the start view), in the given order; paths that do not
+/// exist are left out.
 #[tauri::command]
-pub fn regular_files(paths: Vec<String>) -> Vec<String> {
-    paths.into_iter().filter(|path| Path::new(path).is_file()).collect()
+pub fn attachable_paths(paths: Vec<String>) -> Vec<String> {
+    paths.into_iter().filter(|path| Path::new(path).exists()).collect()
 }
 
-/// Copies the dropped files among `paths` into the worktree of `id` (`attachments::attach`) and returns the absolute
-/// paths the agent knows them by, on its VM for a remote session; folders are left out.
+/// Copies the dropped files and folders among `paths` into the worktree of `id` (`attachments::attach`) and returns
+/// the absolute paths the agent knows them by, on its VM for a remote session.
 #[tauri::command]
 pub fn attach_files(app: AppHandle, id: Uuid, paths: Vec<String>) -> Result<Vec<String>, String> {
     let record = worktree_session(&app, id)?;

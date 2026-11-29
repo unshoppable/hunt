@@ -118,7 +118,7 @@ export function NewSessionView({
   const headingRepoButtonRef = useRef<HTMLButtonElement>(null);
   /** What the prompt box holds; a session started without sending it (repository, branch or pull request picked) keeps it unsent in its own box. */
   const draftRef = useRef<PromptDraft | null>(initialPrompt);
-  /** The files dropped into the prompt box, by their paths on this Mac; the session attaches those its first prompt still names. */
+  /** The files and folders dropped into the prompt box, by their paths on this Mac; the session attaches those its first prompt still names. */
   const droppedFilesRef = useRef<string[]>(initialPrompt?.files ?? []);
   const startViewRef = useRef<HTMLDivElement>(null);
   const recentReposButtonRef = useRef<HTMLButtonElement>(null);
@@ -570,7 +570,7 @@ export function NewSessionView({
                 draftRef.current = { ...draft, files: droppedFilesRef.current };
               }}
               onAttachFiles={async (paths) => {
-                const files = await commands.regularFiles(paths);
+                const files = await commands.attachablePaths(paths);
                 droppedFilesRef.current = [...new Set([...droppedFilesRef.current, ...files])];
                 return files;
               }}

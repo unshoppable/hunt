@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useOnViewportChange, useReactFlow, useStore, type Viewport } from "@xyflow/react";
 import { snapViewport } from "./viewport.utils";
 
@@ -7,18 +8,30 @@ import { snapViewport } from "./viewport.utils";
  * comes to rest (wheel, drag, fitView, minimap, search) its pan is rounded to whole device pixels, since a fractional
  * pan smears text over two pixel rows as well, and the scale moves from the transform into CSS `zoom`, which lays the
  * diagram out at its shown size. Only above 100 %: zoomed out, WebKit raises the shrunken text to its minimum font
- * size, so it overflows its rows, while a bitmap scaled down stays sharp. The next move hands the scale back to the
- * transform, which is cheap to animate.
- * xyflow measures nodes and handles in diagram units either way.
+ * size, so it overflows its rows, while a bitmap scaled down stays sharp. A move that changes the zoom hands the scale
+ * back to the transform, which is cheap to animate; a pan keeps `zoom`, since the two lay text out slightly
+ * differently and the switch would show as a jump on every press of the mouse button.
+ * xyflow measures nodes in diagram units either way, but not their handles: it divides their place on screen by the
+ * scale of the transform, which is 1 under `zoom`. A diagram that scales this way works out where its connections
+ * end from the nodes instead (`selectBoxEnds` in `shapes/ShapeNodes.tsx`).
  */
 export function SharpViewport() {
   const { setViewport } = useReactFlow();
   const domNode = useStore((state) => state.domNode);
+  /** The scale CSS `zoom` holds right now; null while the transform scales. Kept here, since the style reads back rounded. */
+  const sharpZoomRef = useRef<number | null>(null);
   const viewportElement = () => domNode?.querySelector<HTMLElement>(".react-flow__viewport") ?? null;
   useOnViewportChange({
-    onStart: (viewport) => {
+    // Runs right after xyflow wrote its own transform for `viewport`.
+    onChange: (viewport) => {
       const element = viewportElement();
-      if (element) scaleByTransform(element, viewport);
+      if (!element || sharpZoomRef.current === null) return;
+      if (sharpZoomRef.current === viewport.zoom) {
+        scaleByZoom(element, viewport);
+        return;
+      }
+      sharpZoomRef.current = null;
+      element.style.zoom = "";
     },
     onEnd: (viewport) => {
       const snapped = snapViewport(viewport, window.devicePixelRatio);
@@ -27,16 +40,13 @@ export function SharpViewport() {
         return;
       }
       const element = viewportElement();
-      if (element && viewport.zoom > 1) scaleByZoom(element, viewport);
+      if (element && viewport.zoom > 1) {
+        sharpZoomRef.current = viewport.zoom;
+        scaleByZoom(element, viewport);
+      }
     },
   });
   return null;
-}
-
-/** xyflow's own styling of the viewport. */
-function scaleByTransform(element: HTMLElement, { x, y, zoom }: Viewport): void {
-  element.style.zoom = "";
-  element.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
 }
 
 /** `zoom` scales the translation too, so it is divided out. */

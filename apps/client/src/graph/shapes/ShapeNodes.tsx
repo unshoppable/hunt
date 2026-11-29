@@ -595,6 +595,32 @@ function selectLiveEnds(source: string, target: string, sourceColumn: string | u
   };
 }
 
+/**
+ * Where a connection leaves and enters its elements as they stand, in flow coordinates, worked out like the layout
+ * does: in the middle of the top or bottom side, or on the left or right side at its column's row. React Flow's own
+ * handle positions cannot be used: it measures them on screen and divides by the scale of the viewport's transform,
+ * which is 1 while `SharpViewport` scales by CSS `zoom`, so above 100 % they land beside the handles. Null while an
+ * element is missing or has no size yet.
+ */
+function selectBoxEnds(source: string, target: string, sourceColumn: string | undefined, targetColumn: string | undefined, sourceSide: Position, targetSide: Position) {
+  return (state: ReactFlowState): Ends | null => {
+    const end = (nodeId: string, column: string | undefined, side: Position): RouteEnd | null => {
+      const node = state.nodeLookup.get(nodeId);
+      const width = node?.width ?? node?.measured.width ?? 0;
+      const height = node?.height ?? node?.measured.height ?? 0;
+      if (!node || !width || !height) return null;
+      const { x, y } = node.internals.positionAbsolute;
+      if (side === Position.Top || side === Position.Bottom) return { x: x + width / 2, y: side === Position.Bottom ? y + height : y, side };
+      const table = node.data as ShapeNodeData;
+      const row = column ? (table.columns?.findIndex((candidate) => candidate.name === column) ?? -1) : -1;
+      return { x: side === Position.Right ? x + width : x, y: y + (row >= 0 ? tableRowCenterY(table, row) : height / 2), side };
+    };
+    const sourceEnd = end(source, sourceColumn, sourceSide);
+    const targetEnd = end(target, targetColumn, targetSide);
+    return sourceEnd && targetEnd ? { source: sourceEnd, target: targetEnd } : null;
+  };
+}
+
 function isSameEnd(a: RouteEnd, b: RouteEnd): boolean {
   return a.x === b.x && a.y === b.y && a.side === b.side;
 }
@@ -603,7 +629,7 @@ function isSameEnds(a: Ends | null, b: Ends | null): boolean {
   return a === b || (a !== null && b !== null && isSameEnd(a.source, b.source) && isSameEnd(a.target, b.target));
 }
 
-/** How far a route's end may sit from the handle it was routed for and still fit it: React Flow measures the handles at the current zoom, the routes are computed. */
+/** How far a route's end may sit from the end it was routed for and still fit it: ELK rounds where it attaches a connection. */
 const END_TOLERANCE = 4;
 
 /** True when the route from `points` starts and ends at `ends`, so it still fits the elements it was routed between. */
@@ -670,7 +696,11 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
     (): Ends => ({ source: { x: sourceX, y: sourceY, side: sourcePosition }, target: { x: targetX, y: targetY, side: targetPosition } }),
     [sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition],
   );
-  const ends = liveEnds ?? handleEnds;
+  const boxEnds = useStore(
+    useMemo(() => selectBoxEnds(sourceId, targetId, sourceColumn, targetColumn, sourcePosition, targetPosition), [sourceId, targetId, sourceColumn, targetColumn, sourcePosition, targetPosition]),
+    isSameEnds,
+  );
+  const ends = liveEnds ?? boxEnds ?? handleEnds;
   const isOnLayoutRoute = !bends && Boolean(points && fitsEnds(points, ends)) && !isEndDragged;
   // Routing around the elements takes milliseconds per connection, too long for every move of a dragged element with
   // many connections. It runs in a deferred render that a newer move restarts; meanwhile the connection keeps its route

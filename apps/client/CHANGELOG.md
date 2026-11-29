@@ -1,3 +1,13 @@
+## 0.170.0 (2026-11-29)
+
+### 🚀 Features
+
+- **client:** edit the texts of a diagram in place and resize its editors ([3c7ef64](https://github.com/unshoppable/hunt/commit/3c7ef64))
+
+### 🩹 Fixes
+
+- **client:** stop connections between closely stacked elements from running through them ([b66935e](https://github.com/unshoppable/hunt/commit/b66935e))
+
 ## 0.169.2 (2026-11-29)
 
 ### 🩹 Fixes

@@ -94,9 +94,14 @@ export function App() {
   const isReviewingPullRequest = useHuntStore((state) => Boolean(state.sessions.find((session) => session.id === state.activeSessionId)?.pullRequest));
   /** Whether the active session is one of the swf poller; only then does the Factory tab show. */
   const isFactory = useHuntStore((state) => state.sessions.find((session) => session.id === state.activeSessionId)?.mode === "swf");
-  const activePreviewStatus = usePreviewStore((state) => (activeSessionId && state.previews[activeSessionId]?.status) || null);
-  const activeWindows = useTerminalStore((state) => (activeSessionId && state.windows[activeSessionId]) || NO_SESSION_WINDOWS);
-  /** A service or a process in a tmux window of the active session runs: a green dot marks the Terminal tab. */
+  /**
+   * The session whose Terminal tab the active session shows: the root session of its family. A sub session shares its
+   * session's worktree, tmux server and, for a remote session, VM, so both show one panel, which stays mounted between them.
+   */
+  const terminalSessionId = useHuntStore((state) => state.sessions.find((session) => session.id === state.activeSessionId)?.parentId ?? state.activeSessionId);
+  const activePreviewStatus = usePreviewStore((state) => (terminalSessionId && state.previews[terminalSessionId]?.status) || null);
+  const activeWindows = useTerminalStore((state) => (terminalSessionId && state.windows[terminalSessionId]) || NO_SESSION_WINDOWS);
+  /** A service or a process in a tmux window of the active session's family runs: a green dot marks the Terminal tab. */
   const isTerminalBusy = isTerminalActive(activePreviewStatus, activeWindows);
   /** The checks of the active session ran: a dot on the Checks tab, green while one runs, red when one failed. */
   const checksDot = useChecksStore((state) => checksTabDot((activeSessionId && state.checks[activeSessionId]?.status) || null));
@@ -381,8 +386,8 @@ export function App() {
                   {isFactory && rightTab === "factory" ? <FactoryPanel key={`factory:${activeSessionId}`} sessionId={activeSessionId} /> : null}
                   {/* The desktop stays mounted while another tab shows, so switching tabs keeps its stream; another session ends it. */}
                   {activeRemoteInstance ? <DesktopPanel key={`desktop:${activeSessionId}`} sessionId={activeSessionId} isVisible={rightTab === "desktop"} /> : null}
-                  {/* The terminal stays mounted while another tab shows, so switching tabs keeps its connection; tmux keeps its processes running in any case. */}
-                  <TerminalPanel key={`terminal:${activeSessionId}`} sessionId={activeSessionId} isVisible={rightTab === "terminal"} />
+                  {/* The terminal stays mounted while another tab or another session of the family shows, so switching keeps its connection; tmux keeps its processes running in any case. */}
+                  <TerminalPanel key={`terminal:${terminalSessionId}`} sessionId={terminalSessionId ?? activeSessionId} isVisible={rightTab === "terminal"} />
                 </>
               )}
             </div>

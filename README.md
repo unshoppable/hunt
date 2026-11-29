@@ -1133,7 +1133,10 @@ script window to the session that last ran its script, and `.hunt/tmux` sets it 
 `HUNT_SESSION_ID` Hunt gives each local agent (the configuration keeps the variable out of the panes). A window on the
 VM belongs to the session there. A tab of a window of another session of the family carries that session's mark, and
 `.hunt/sessions.md` tells the agents how to list the owners. A local session's panel shows these windows and opens a shell when it first shows
-without any; a remote session's panel adds them, marked "(Mac)", to the VM's. A package.json script run from the editor
+without any; a remote session's panel adds them, marked "(Mac)", to the VM's. A sub session has no panel of its own: its
+*Terminal* tab is its session's (`terminalSessionId` in `app/App.tsx`), which stays mounted between the two, so a sub
+session of a remote session shows the VM's services and windows, its "+" and the scripts run from its editor open their
+windows where its session's do, and `hunt-client terminal` reads and sets that panel. A package.json script run from the editor
 gets a window named after it, which stays after the script ended (`remain-on-exit`) with its exit code and *Run again*
 (`respawn-pane`, then an empty `pipe-pane`, after which the hook opens the log again); running the script again
 reuses that window. The panel lists the windows

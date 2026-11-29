@@ -42,7 +42,8 @@ const NO_WINDOWS: TmuxWindow[] = [];
 type FocusRequest = { key: string | null; count: number };
 
 /**
- * The Terminal tab of a session: one tab per process, each a window of a tmux session `app` that logs its output. A
+ * The Terminal tab of a session and of its sub sessions, which show the panel of their session (`sessionId` is the
+ * family's root session): one tab per process, each a window of a tmux session `app` that logs its output. A
  * local session shows the windows of its family's tmux server on this Mac, in which its agents and its sub chats' agents
  * run their processes. A remote session shows the windows on its VM, plus "(Mac)" the windows its sub chats opened on
  * this Mac. Both list the services of their hunt.json first, each a tab that starts and stops the service and shows its

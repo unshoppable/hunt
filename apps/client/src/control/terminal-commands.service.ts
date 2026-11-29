@@ -1,5 +1,6 @@
 import { commands } from "../ipc/commands";
 import { usePreviewStore } from "../preview/preview.store";
+import { useHuntStore } from "../sessions/hunt.store";
 import { useSessionViewStore } from "../sessions/inspector.store";
 import type { SessionView } from "../sessions/session.types";
 import { useServicesStore } from "../terminal/services.store";
@@ -13,17 +14,20 @@ import { parseWindowTabKey, shellDirectory, tabWithKey, terminalState, type Term
 /**
  * Runs `action` on the Terminal tab of `session` and shows that tab; without an action resolves to the tab's state, as
  * `hunt-client terminal` prints it. `select` shows a tab by its key, `new` opens a shell as the panel's "+" does and
- * resolves to the key of its tab, `rerun` runs a window's command again as "Run again" does and shows its tab.
+ * resolves to the key of its tab, `rerun` runs a window's command again as "Run again" does and shows its tab. The tab
+ * of a sub session is the one of its session (see `terminalSession`), so its tabs, its shown tab and its new shells are
+ * that session's.
  */
-export async function runTerminalCommand(session: SessionView, action: TerminalAction | undefined): Promise<TerminalState | { key: string } | undefined> {
-  if (!action) return readTerminalState(session);
+export async function runTerminalCommand(caller: SessionView, action: TerminalAction | undefined): Promise<TerminalState | { key: string } | undefined> {
+  const session = terminalSession(caller);
+  if (!action) return readTerminalState(session, caller.id);
   const { updateView, setTab } = useSessionViewStore.getState();
   switch (action.name) {
     case "select": {
       const { tabs } = await readTabs(session);
       tabWithKey(tabs, action.key);
       updateView(session.id, { terminalTab: action.key });
-      setTab(session.id, "terminal");
+      setTab(caller.id, "terminal");
       return;
     }
     case "new": {
@@ -34,7 +38,7 @@ export async function runTerminalCommand(session: SessionView, action: TerminalA
       if (tabs.some((tab) => tab.key === key)) {
         updateView(session.id, { terminalTab: key });
       }
-      setTab(session.id, "terminal");
+      setTab(caller.id, "terminal");
       return { key };
     }
     case "rerun": {
@@ -44,18 +48,24 @@ export async function runTerminalCommand(session: SessionView, action: TerminalA
       tabWithKey(tabs, action.key);
       await commands.rerunTerminalWindow(session.id, target.machine, target.id);
       updateView(session.id, { terminalTab: action.key });
-      setTab(session.id, "terminal");
+      setTab(caller.id, "terminal");
       return;
     }
   }
 }
 
-async function readTerminalState(session: SessionView): Promise<TerminalState> {
+/** The session whose Terminal panel `session` shows: the root session of its family, which is `session` unless it is a sub session. */
+function terminalSession(session: SessionView): SessionView {
+  return useHuntStore.getState().sessions.find((candidate) => candidate.id === session.parentId) ?? session;
+}
+
+/** The Terminal tab of `session` as its family's session `callerId` sees it: the owner of a tab is left out for the caller's own windows. */
+async function readTerminalState(session: SessionView, callerId: string): Promise<TerminalState> {
   const { tabs, error } = await readTabs(session);
   const preview = usePreviewStore.getState().previews[session.id];
   const storedKey = useSessionViewStore.getState().views[session.id]?.terminalTab ?? null;
   const awaitingStart = session.remote ? Boolean(preview?.awaitingStart) : undefined;
-  return terminalState(tabs, session.id, storedKey, preview?.status?.vmRunning ?? true, awaitingStart, error);
+  return terminalState(tabs, callerId, storedKey, preview?.status?.vmRunning ?? true, awaitingStart, error);
 }
 
 /**

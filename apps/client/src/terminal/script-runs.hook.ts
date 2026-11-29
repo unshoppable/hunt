@@ -11,7 +11,8 @@ const MAIN_WINDOW_LABEL = "main";
 
 /**
  * Runs a package.json script in the Terminal tab of the main window, from any window: in a tmux window of its own, on
- * this Mac for a local session and on its VM for a remote one. The main window shows the session and its Terminal tab.
+ * this Mac for a local session and its sub sessions, on its VM for a remote session and its sub sessions. The main
+ * window shows the session and its Terminal tab.
  */
 export function runPackageScript(request: ScriptRunRequest): void {
   if (getCurrentWindow().label === MAIN_WINDOW_LABEL) {
@@ -36,5 +37,7 @@ function startScriptRun(request: ScriptRunRequest): void {
     void huntState.selectSession(sessionId);
   }
   useSessionViewStore.getState().setTab(sessionId, "terminal");
-  useTerminalStore.getState().requestScript(request);
+  // The Terminal panel a session shows is the one of its family's root session, which takes the run.
+  const rootId = huntState.sessions.find((session) => session.id === sessionId)?.parentId ?? sessionId;
+  useTerminalStore.getState().requestScript({ ...request, sessionId: rootId });
 }

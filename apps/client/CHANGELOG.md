@@ -1,3 +1,9 @@
+## 0.172.0 (2026-11-29)
+
+### 🚀 Features
+
+- **client:** show the session's Terminal tab in its sub sessions ([d7e97406](https://github.com/unshoppable/hunt/commit/d7e97406))
+
 ## 0.171.0 (2026-11-29)
 
 ### 🚀 Features

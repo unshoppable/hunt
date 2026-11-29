@@ -54,7 +54,7 @@ type Wire = { a: XYPosition; b: XYPosition; joins?: boolean; turnsToJoin?: boole
 
 /**
  * An orthogonal route from `source` to `target` that crosses no obstacle: it leaves and enters each handle straight
- * out of its side, keeps `CLEARANCE` to every element (the two it connects included), `COMFORT` where there is room,
+ * out of its side (`stubLength`), keeps `CLEARANCE` to every element (the two it connects included), `COMFORT` where there is room,
  * and takes the shortest way with the fewest bends. A* runs on a grid of lines along the elements at both distances
  * and through the middle of the gaps between them, so a route through a narrow gap runs down its middle. The
  * `routed` connections are soft obstacles: crossing one costs `CROSSING_COST`, running on top of one or closer than
@@ -65,8 +65,9 @@ type Wire = { a: XYPosition; b: XYPosition; joins?: boolean; turnsToJoin?: boole
 export function routeAroundObstacles(source: RouteEnd, target: RouteEnd, obstacles: Obstacle[], routed: RoutedConnection[] = []): XYPosition[] | null {
   const startDirection = SIDE_DIRECTION[source.side];
   const endDirection = (SIDE_DIRECTION[target.side] + 2) % 4;
-  const start = { x: source.x + DX[startDirection] * STUB, y: source.y + DY[startDirection] * STUB };
-  const end = { x: target.x - DX[endDirection] * STUB, y: target.y - DY[endDirection] * STUB };
+  const stub = stubLength(source, target);
+  const start = { x: source.x + DX[startDirection] * stub, y: source.y + DY[startDirection] * stub };
+  const end = { x: target.x - DX[endDirection] * stub, y: target.y - DY[endDirection] * stub };
   // An element the stub already ends in cannot be avoided; the route ignores it instead of finding no way at all.
   const kept = obstacles.filter((obstacle) => !isInside(padded(obstacle, CLEARANCE), start.x, start.y) && !isInside(padded(obstacle, CLEARANCE), end.x, end.y));
   const wires = routed.flatMap((connection): Wire[] => {
@@ -321,13 +322,26 @@ export function countCrossings(routes: XYPosition[][]): number {
 }
 
 /**
- * A cheap orthogonal course from `source` to `target` while no route is known yet: out of each handle by `STUB`, the
+ * How far a route runs straight out of each of its two handles: `STUB`, or half the gap between two handles that
+ * face each other across less than two stubs, so the stubs meet in the middle of the gap instead of running into
+ * the element on the other side.
+ */
+function stubLength(source: RouteEnd, target: RouteEnd): number {
+  const direction = SIDE_DIRECTION[source.side];
+  if (SIDE_DIRECTION[target.side] !== (direction + 2) % 4) return STUB;
+  const gap = (target.x - source.x) * DX[direction] + (target.y - source.y) * DY[direction];
+  return gap > 0 && gap < 2 * STUB ? gap / 2 : STUB;
+}
+
+/**
+ * A cheap orthogonal course from `source` to `target` while no route is known yet: out of each handle by the stub, the
  * two stubs joined by an elbow. It may run across elements; a route replaces it as soon as one is found.
  */
 export function stubRoute(source: RouteEnd, target: RouteEnd): XYPosition[] {
+  const stub = stubLength(source, target);
   const beyond = (end: RouteEnd) => {
     const direction = SIDE_DIRECTION[end.side];
-    return { x: end.x + DX[direction] * STUB, y: end.y + DY[direction] * STUB };
+    return { x: end.x + DX[direction] * stub, y: end.y + DY[direction] * stub };
   };
   return routeThroughBends(source, target, [beyond(source), beyond(target)]);
 }

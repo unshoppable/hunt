@@ -112,6 +112,17 @@ describe("routeAroundObstacles", () => {
     expect(distance(route.slice(1, -1), between)).toBeGreaterThanOrEqual(48);
   });
 
+  it("meets in the middle of a gap too narrow for both stubs instead of running into the element below", () => {
+    const upper: Obstacle = { x: 0, y: 0, width: 200, height: 100 };
+    const lower: Obstacle = { x: -30, y: 114, width: 260, height: 100 };
+    const out = { x: 100, y: 100, side: Position.Bottom };
+    expect(routeAroundObstacles(out, { x: 100, y: 114, side: Position.Top }, [upper, lower])).toEqual([{ x: 100, y: 100 }, { x: 100, y: 114 }]);
+    const shifted = { x: 120, y: 114, side: Position.Top };
+    const route = routeAroundObstacles(out, shifted, [upper, lower])!;
+    expect(route).toEqual([{ x: 100, y: 100 }, { x: 100, y: 107 }, { x: 120, y: 107 }, { x: 120, y: 114 }]);
+    expect(stubRoute(out, shifted)).toEqual(route);
+  });
+
   it("finds no way when the target's handle is walled in", () => {
     const source: Obstacle = { x: 0, y: 0, width: 100, height: 100 };
     const walls: Obstacle[] = [

@@ -24,6 +24,24 @@ function distance(points: XYPosition[], obstacle: Obstacle): number {
   );
 }
 
+/** The smallest distance between two runs of different routes that run side by side, on different lines. */
+function narrowestGap(routes: XYPosition[][]): number {
+  const runs = routes.flatMap((points, route) => points.slice(1).map((point, index) => ({ a: points[index], b: point, route })));
+  let narrowest = Infinity;
+  for (const one of runs) {
+    for (const other of runs) {
+      if (one.route >= other.route) continue;
+      for (const [axis, along] of [["x", "y"], ["y", "x"]] as const) {
+        if (one.a[axis] !== one.b[axis] || other.a[axis] !== other.b[axis]) continue;
+        const shared = Math.min(Math.max(one.a[along], one.b[along]), Math.max(other.a[along], other.b[along])) - Math.max(Math.min(one.a[along], one.b[along]), Math.min(other.a[along], other.b[along]));
+        const gap = Math.abs(one.a[axis] - other.a[axis]);
+        if (shared > 0 && gap > 0) narrowest = Math.min(narrowest, gap);
+      }
+    }
+  }
+  return narrowest;
+}
+
 function isOrthogonal(points: XYPosition[]): boolean {
   return points.slice(1).every((point, index) => point.x === points[index].x || point.y === points[index].y);
 }
@@ -124,14 +142,18 @@ describe("routeAroundObstacles with routed connections", () => {
     expect(route.some((point) => point.y === 50 && point.x < 400)).toBe(false);
   });
 
-  it("runs beside a connection into the same handle and joins it only on the stub into that handle", () => {
+  it("runs beside a connection into the same handle and joins it on its last run, close to the handle", () => {
     const sibling = { id: "sibling", source: { x: 200, y: 20, side: Position.Right }, target: { x: 600, y: 50, side: Position.Left }, points: [{ x: 200, y: 20 }, { x: 400, y: 20 }, { x: 400, y: 50 }, { x: 600, y: 50 }] };
     const route = routeAroundObstacles({ x: 200, y: 80, side: Position.Right }, { x: 600, y: 50, side: Position.Left }, [source, target], [sibling])!;
-    expect(isOrthogonal(route)).toBe(true);
-    // The sibling runs along y = 50 from x = 400 to the handle; this route reaches y = 50 only at the stub.
-    const onSiblingRun = route.filter((point) => point.y === 50 && point.x < 600 - STUB);
-    expect(onSiblingRun).toHaveLength(0);
-    expect(route[route.length - 2]).toEqual({ x: 600 - STUB, y: 50 });
+    // The sibling runs along y = 50 from x = 400 to the handle; this route turns onto it once, where it keeps its distance to the table.
+    expect(route).toEqual([{ x: 200, y: 80 }, { x: 552, y: 80 }, { x: 552, y: 50 }, { x: 600, y: 50 }]);
+  });
+
+  it("joins a connection into the same handle instead of taking a detour of bends around it", () => {
+    // The sibling comes from below and turns onto y = 150 at x = 420; a route from further left passes that corner on y = 150.
+    const sibling = { id: "sibling", source: { x: 200, y: 280, side: Position.Right }, target: { x: 600, y: 150, side: Position.Left }, points: [{ x: 200, y: 280 }, { x: 420, y: 280 }, { x: 420, y: 150 }, { x: 600, y: 150 }] };
+    const route = routeAroundObstacles({ x: 200, y: 150, side: Position.Right }, { x: 600, y: 150, side: Position.Left }, [source, target], [sibling])!;
+    expect(route).toEqual([{ x: 200, y: 150 }, { x: 600, y: 150 }]);
   });
 });
 
@@ -156,6 +178,34 @@ describe("routeConnections", () => {
       { x: 200, y: 180 },
       { x: 600, y: 180 },
     ]);
+  });
+
+  it("keeps the gap between connections that run side by side, also where a grid line lies closer", async () => {
+    // Six tables whose borders put grid lines a few px beside the connections that meet in front of one handle.
+    const obstacles: Obstacle[] = [
+      { x: -300, y: -200, width: 320, height: 426 },
+      { x: 95, y: -200, width: 290, height: 482 },
+      { x: 494, y: -200, width: 300, height: 343 },
+      { x: 494, y: 229, width: 300, height: 400 },
+      { x: 900, y: -200, width: 300, height: 600 },
+      { x: -300, y: 420, width: 300, height: 300 },
+    ];
+    const shared = { x: 494, y: 300, side: Position.Left };
+    const routes = await routeConnections(
+      [
+        { id: "near", source: { x: 385, y: 245, side: Position.Right }, target: shared },
+        { id: "far", source: { x: 20, y: 189, side: Position.Right }, target: shared },
+        { id: "around", source: { x: -300, y: 500, side: Position.Left }, target: shared },
+        { id: "below", source: { x: 0, y: 600, side: Position.Right }, target: shared },
+        { id: "past-1", source: { x: 20, y: 105, side: Position.Right }, target: { x: 900, y: 180, side: Position.Left } },
+        { id: "past-2", source: { x: 0, y: 500, side: Position.Right }, target: { x: 900, y: 200, side: Position.Left } },
+        { id: "past-3", source: { x: 385, y: 161, side: Position.Right }, target: { x: 900, y: 160, side: Position.Left } },
+      ],
+      obstacles,
+    );
+    const points = [...routes.values()].map((route) => route!);
+    expect(points.every((route) => isOrthogonal(route))).toBe(true);
+    expect(narrowestGap(points)).toBeGreaterThanOrEqual(12);
   });
 
   it("returns null for a connection the obstacles wall in", async () => {

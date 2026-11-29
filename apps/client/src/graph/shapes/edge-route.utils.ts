@@ -19,14 +19,20 @@ export const STUB = 28;
 const BEND_COST = 40;
 /** What crossing a routed connection costs in px of length: a route takes a detour of up to this much to avoid one. */
 const CROSSING_COST = 200;
-/**
- * Extra cost per px of a run on top of a routed connection: two connections on one line cannot be told apart, so a
- * run of more than a few px beside another costs more than crossing it, and a route shares a line only where the
- * elements leave no other way.
- */
-const OVERLAP_COST = 10;
 /** Room between two connections that run side by side. */
 const WIRE_GAP = 12;
+/**
+ * Extra cost per px of a run on top of a routed connection or closer than `WIRE_GAP` beside it: two connections on
+ * one line or a few px apart cannot be told apart, so such a run of more than a few px costs more than crossing the
+ * other connection, and a route takes it only where the elements leave no other way.
+ */
+const OVERLAP_COST = 10;
+/**
+ * Extra cost per px of a run on the last run of a routed connection into a handle this route ends at too: the two
+ * meet there anyway, so the route joins where it reaches that run instead of bending around it, and only prefers a
+ * later place that costs nothing else.
+ */
+const JOIN_COST = 0.1;
 
 /** Unit steps of the four directions, in the order right, down, left, up; `(d + 2) % 4` reverses `d`. */
 const DX = [1, 0, -1, 0];
@@ -39,18 +45,22 @@ type Box = { left: number; top: number; right: number; bottom: number };
 export type Connection = { id: string; source: RouteEnd; target: RouteEnd };
 /** A connection with the corner points of its route from handle to handle, absent where the obstacles left no way. */
 export type RoutedConnection = Connection & { points?: XYPosition[] };
-/** One straight run of a connection routed before, in flow coordinates, that a later route keeps clear of. */
-type Wire = { a: XYPosition; b: XYPosition };
+/**
+ * One straight run of a connection routed before, in flow coordinates, that a later route keeps clear of. `joins`
+ * marks the run into a handle the later route ends at too, `turnsToJoin` the run before it, whose corner the later
+ * route passes on the joined run without crossing anything.
+ */
+type Wire = { a: XYPosition; b: XYPosition; joins?: boolean; turnsToJoin?: boolean };
 
 /**
  * An orthogonal route from `source` to `target` that crosses no obstacle: it leaves and enters each handle straight
  * out of its side, keeps `CLEARANCE` to every element (the two it connects included), `COMFORT` where there is room,
  * and takes the shortest way with the fewest bends. A* runs on a grid of lines along the elements at both distances
  * and through the middle of the gaps between them, so a route through a narrow gap runs down its middle. The
- * `routed` connections are soft obstacles: crossing one costs `CROSSING_COST`, running on top of one `OVERLAP_COST`
- * per px, so the route keeps `WIRE_GAP` beside them where it can, also beside a connection into the same handle,
- * which it joins on the stub into that handle. Returns the corner points from handle to handle, or null when the
- * obstacles leave no way.
+ * `routed` connections are soft obstacles: crossing one costs `CROSSING_COST`, running on top of one or closer than
+ * `WIRE_GAP` beside it `OVERLAP_COST` per px, so the route keeps `WIRE_GAP` beside them where it can, also beside a
+ * connection into the same handle, which it joins on that connection's last run (`JOIN_COST`). Returns the corner
+ * points from handle to handle, or null when the obstacles leave no way.
  */
 export function routeAroundObstacles(source: RouteEnd, target: RouteEnd, obstacles: Obstacle[], routed: RoutedConnection[] = []): XYPosition[] | null {
   const startDirection = SIDE_DIRECTION[source.side];
@@ -61,7 +71,13 @@ export function routeAroundObstacles(source: RouteEnd, target: RouteEnd, obstacl
   const kept = obstacles.filter((obstacle) => !isInside(padded(obstacle, CLEARANCE), start.x, start.y) && !isInside(padded(obstacle, CLEARANCE), end.x, end.y));
   const wires = routed.flatMap((connection): Wire[] => {
     const points = connection.points ?? [];
-    return points.slice(1).map((point, index) => ({ a: points[index], b: point }));
+    const meets = (point: XYPosition) => (point.x === source.x && point.y === source.y) || (point.x === target.x && point.y === target.y);
+    return points.slice(1).map((point, index) => {
+      const last = points.length - 2;
+      const joins = (index === 0 && meets(points[0])) || (index === last && meets(point));
+      const turnsToJoin = (index === 1 && meets(points[0])) || (index === last - 1 && meets(points[last + 1]));
+      return { a: points[index], b: point, joins, turnsToJoin };
+    });
   });
 
   // The grid comes from the elements near the two ends first: a route rarely leaves that area, and the other elements
@@ -137,23 +153,35 @@ function searchGrid(start: XYPosition, end: XYPosition, startDirection: number, 
   const rowNear = ys.map((y) => near.filter(({ reach }) => y > reach.top && y < reach.bottom));
   const columnNear = xs.map((x) => near.filter(({ reach }) => x > reach.left && x < reach.right));
   // Likewise the wires a step along a row or a column can cross (the ones across it that span the line, their ends
-  // included, so a run through the corner of a wire counts as crossing it) or run on (the ones along it on the same
-  // line).
+  // included, so a run through the corner of a wire counts as crossing it) or run too close to (the ones along it less than
+  // `WIRE_GAP` away, the ones on the same line included).
   const spans = (wire: Wire, axis: "x" | "y", at: number) => at >= Math.min(wire.a[axis], wire.b[axis]) && at <= Math.max(wire.a[axis], wire.b[axis]);
-  const rowWires = ys.map((y) => ({ across: verticalWires.filter((wire) => spans(wire, "y", y)), along: horizontalWires.filter((wire) => wire.a.y === y) }));
-  const columnWires = xs.map((x) => ({ across: horizontalWires.filter((wire) => spans(wire, "x", x)), along: verticalWires.filter((wire) => wire.a.x === x) }));
+  const rowWires = ys.map((y) => ({
+    across: verticalWires.filter((wire) => spans(wire, "y", y)),
+    along: horizontalWires.filter((wire) => Math.abs(wire.a.y - y) < WIRE_GAP),
+  }));
+  const columnWires = xs.map((x) => ({
+    across: horizontalWires.filter((wire) => spans(wire, "x", x)),
+    along: verticalWires.filter((wire) => Math.abs(wire.a.x - x) < WIRE_GAP),
+  }));
   /**
    * What the step from `from` to `to` along one line pays for the wires there: a crossing for each wire across it
    * that it starts on or passes (the step that reaches a wire pays nothing, so a run that turns onto it is not
-   * charged for crossing it), and the overlap with each wire along it.
+   * charged for crossing it, nor is one that turns onto a wire it joins or passes the corner where another wire turns
+   * onto that one), and the length it runs on or too close beside each wire along it, at `JOIN_COST` on a wire it joins.
    */
-  const wireCost = (from: number, to: number, { across, along }: { across: Wire[]; along: Wire[] }, axis: "x" | "y") => {
+  const wireCost = (from: number, to: number, line: number, { across, along }: { across: Wire[]; along: Wire[] }, axis: "x" | "y") => {
+    const other = axis === "x" ? "y" : "x";
     let cost = 0;
     for (const wire of across) {
-      if (wire.a[axis] >= from && wire.a[axis] < to) cost += CROSSING_COST;
+      if (wire.a[axis] < from || wire.a[axis] >= to) continue;
+      const turnsHere = wire.turnsToJoin && (wire.a[other] === line || wire.b[other] === line);
+      const isJoinedHere = wire.joins && wire.a[axis] === from;
+      if (!turnsHere && !isJoinedHere) cost += CROSSING_COST;
     }
     for (const wire of along) {
-      cost += OVERLAP_COST * Math.max(0, Math.min(to, Math.max(wire.a[axis], wire.b[axis])) - Math.max(from, Math.min(wire.a[axis], wire.b[axis])));
+      const shared = Math.max(0, Math.min(to, Math.max(wire.a[axis], wire.b[axis])) - Math.max(from, Math.min(wire.a[axis], wire.b[axis])));
+      cost += (wire.joins && wire.a[other] === line ? JOIN_COST : OVERLAP_COST) * shared;
     }
     return cost;
   };
@@ -171,7 +199,7 @@ function searchGrid(start: XYPosition, end: XYPosition, startDirection: number, 
   };
   /**
    * Cost of the step between `cell` and its neighbour to the right or below: its length plus the extra for running
-   * closer than `COMFORT` to an element and for the wires it crosses or runs on. No padded border lies strictly
+   * closer than `COMFORT` to an element and for the wires it crosses or crowds. No padded border lies strictly
    * between two neighbouring grid lines, so the step crosses an element exactly when its middle does.
    */
   const stepCost = (cell: number, isDown: boolean) => {
@@ -185,7 +213,7 @@ function searchGrid(start: XYPosition, end: XYPosition, startDirection: number, 
       } else {
         let distance = COMFORT;
         for (const { element } of candidates) distance = Math.min(distance, distanceToSegment(element, x1, y1, x2, y2));
-        const wiring = isDown ? wireCost(y1, y2, columnWires[cell % columns], "y") : wireCost(x1, x2, rowWires[Math.floor(cell / columns)], "x");
+        const wiring = isDown ? wireCost(y1, y2, x1, columnWires[cell % columns], "y") : wireCost(x1, x2, y1, rowWires[Math.floor(cell / columns)], "x");
         stepCosts[key] = (x2 - x1 + y2 - y1) * (1 + (CLOSENESS_COST * (COMFORT - distance)) / (COMFORT - CLEARANCE)) + wiring;
       }
     }

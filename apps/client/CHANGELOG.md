@@ -1,3 +1,13 @@
+## 0.171.0 (2026-11-29)
+
+### 🚀 Features
+
+- **client:** attach dropped folders to a prompt ([6699693](https://github.com/unshoppable/hunt/commit/6699693))
+
+### 🩹 Fixes
+
+- **client:** keep the text of a zoomed diagram steady while panning ([d4631e5](https://github.com/unshoppable/hunt/commit/d4631e5))
+
 ## 0.170.0 (2026-11-29)
 
 ### 🚀 Features

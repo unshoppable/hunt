@@ -1,3 +1,9 @@
+## 0.169.2 (2026-11-29)
+
+### 🩹 Fixes
+
+- **client:** keep connections of a diagram apart and join them cleanly in front of a handle ([8fffbc4](https://github.com/unshoppable/hunt/commit/8fffbc4))
+
 ## 0.169.1 (2026-11-24)
 
 ### 🩹 Fixes

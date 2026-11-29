@@ -33,6 +33,9 @@ enum Connection {
     /// An interactive terminal with a remote TTY: through the master while one is open, else over a tunnel of its own.
     /// It never becomes the master, so ending the terminal's process group leaves the other connections alone.
     Terminal,
+    /// A command of a process Hunt does not own, without a TTY: through the master while one is open, else over a tunnel
+    /// of its own. It never becomes the master either, so the master does not end with that process.
+    Joining,
 }
 
 /// SSH access to one VM as the OS Login user of the gcloud account.
@@ -101,6 +104,7 @@ impl Ssh {
             Connection::Terminal => {
                 vec!["ControlMaster=no".to_string(), format!("ControlPath={CONTROL_PATH}"), "EscapeChar=none".to_string()]
             }
+            Connection::Joining => vec!["ControlMaster=no".to_string(), format!("ControlPath={CONTROL_PATH}")],
         };
         for setting in control {
             options.push("-o".into());
@@ -276,8 +280,19 @@ impl Ssh {
 
     /// The value of `GIT_SSH_COMMAND` that lets git reach the VM the way `run` does.
     pub fn git_ssh_command(&self) -> String {
+        self.command_line(Connection::Shared)
+    }
+
+    /// The `ssh` command line, quoted for a shell, with which a script outside Hunt runs a command on the VM: the VM's
+    /// name and the command follow it. It joins the shared connection while one is open and never starts it.
+    pub fn joining_command(&self) -> String {
+        self.command_line(Connection::Joining)
+    }
+
+    /// `ssh` with the options of `connection`, each quoted for a shell.
+    fn command_line(&self, connection: Connection) -> String {
         let mut command = String::from("ssh");
-        for option in self.options(Connection::Shared) {
+        for option in self.options(connection) {
             command.push(' ');
             command.push_str(&shell_quote(&option));
         }
@@ -454,6 +469,10 @@ mod tests {
         assert!(command.starts_with("ssh -T -l jane_example_com -i /Users/jane/.ssh/hunt/id_ed25519"));
         assert!(command.contains("'ProxyCommand=gcloud compute start-iap-tunnel %h 22 --listen-on-stdin --project=acme-staging --zone=europe-west1-c --verbosity=warning'"));
         assert!(command.contains("'ControlPath=~/.ssh/hunt-%C'"));
+        assert!(command.contains("ControlMaster=auto"));
+        let joining = ssh().joining_command();
+        assert!(joining.starts_with("ssh -T -l jane_example_com"), "{joining}");
+        assert!(joining.contains("ControlMaster=no") && joining.contains("'ControlPath=~/.ssh/hunt-%C'") && !joining.contains("EscapeChar"), "{joining}");
         assert_eq!(ssh().git_url("/home/agent/app"), "ssh://vm-hunt/home/agent/app");
         assert_eq!(ssh().rsync_location("/home/agent/app"), "vm-hunt:/home/agent/app");
     }

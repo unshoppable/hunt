@@ -1,6 +1,6 @@
 //! The POSIX shell: quoting for the commands Hunt runs on a VM over SSH, through `GIT_SSH_COMMAND` and through a
 //! worktree's tmux on this Mac, finding a program on the PATH and writing the scripts Hunt puts into a worktree's
-//! `.hunt` (`.hunt/tmux`, `.hunt/hunt-client`).
+//! `.hunt` (`.hunt/tmux`, `.hunt/hunt-client`, `.hunt/vm`).
 
 use std::path::{Path, PathBuf};
 

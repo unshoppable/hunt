@@ -823,7 +823,13 @@ left out of it as the chat leaves it out.
 
 A sub chat of a remote session (sub session) runs on this Mac, in the session's local worktree, wherever its session
 runs: its agent is a local one, what it changes reaches the VM through the session's file sync like an edit in the
-editor, and its commits and pushes go through the VM like the session's. Its transcript lives in the local project
+editor, and its commits and pushes go through the VM like the session's. What runs on the VM (the app, its services,
+containers and databases) it reaches through the worktree's `.hunt/vm '<command line>'`
+(`apps/client/src-tauri/src/remote/vm_command.rs`), which Hunt writes when a local agent starts in the worktree of a
+remote session and removes when the session runs here again: OpenSSH that runs the line in bash as `agent` in the
+worktree on the VM, joins the shared connection while one is open (it never becomes its master), streams the output
+and exits with the line's exit code, 255 when the VM was not reached; it does not start a VM that is off. The sub chat's
+system prompt (`apps/client/prompts/session/vm.system-prompt.md`) names it. Its transcript lives in the local project
 folder, so a handoff and a retrieval leave it alone; both stop the sub chats' agents while the worktree moves, and a sub
 chat starts again when it is opened next. While a sub chat runs a turn, the chat header offers neither the handoff nor
 bringing the session back, since either would cut the turn short. A sub chat that ran on a VM with an earlier release

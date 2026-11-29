@@ -642,6 +642,10 @@ const BROWSER_PROMPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/
 /// with the quoted path of its `.hunt/hunt-client` filled in.
 const CLIENT_PROMPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../prompts/session/client.system-prompt.md"));
 
+/// Tells a sub chat of a remote session, whose agent runs on this Mac, how to run a command on the session's VM
+/// (`crate::remote::vm_command`), with the quoted path of its `.hunt/vm` filled in.
+const VM_PROMPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../prompts/session/vm.system-prompt.md"));
+
 /// Tells an agent on this Mac whose session works in a worktree Hunt created to keep all work in it, with the branch
 /// filled in.
 const WORKTREE_WORKSPACE_PROMPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../prompts/session/workspace-worktree.system-prompt.md"));
@@ -653,8 +657,8 @@ const CHECKOUT_WORKSPACE_PROMPT: &str = include_str!(concat!(env!("CARGO_MANIFES
 /// response-style prompt from the settings (if not cleared), the guardrail offer (with the criteria of the repository's
 /// guardrail skill when `local_worktree` is known, see `crate::agent::guardrail_skill`), the change references, the code
 /// block places, the question marker, the sessions file, for an agent on this Mac in the worktree `local_worktree` the
-/// terminals, the browser, `hunt-client` and the workspace the user chose for the session, and the optional selection
-/// context, each section separated from the next by a blank line.
+/// terminals, the browser, `hunt-client`, the VM's command when the worktree has a `.hunt/vm` (a sub chat of a remote
+/// session) and the workspace the user chose for the session, and the optional selection context, each section separated from the next by a blank line.
 pub fn system_prompt_append(app: &AppHandle, hunt_session_id: Uuid, context_prompt: Option<String>, local_worktree: Option<&Path>) -> String {
     let style = crate::platform::preferences::system_prompt(app);
     let mut append = String::new();
@@ -680,6 +684,11 @@ pub fn system_prompt_append(app: &AppHandle, hunt_session_id: Uuid, context_prom
         append.push('\n');
         let client = crate::platform::shell::shell_quote(&control::client_wrapper_path(worktree).to_string_lossy());
         append.push_str(&crate::graph::fill_prompt(CLIENT_PROMPT, &[("huntClient", &client)]));
+        let vm = crate::remote::vm_command::wrapper_path(worktree);
+        if vm.is_file() {
+            append.push('\n');
+            append.push_str(&crate::graph::fill_prompt(VM_PROMPT, &[("vm", &crate::platform::shell::shell_quote(&vm.to_string_lossy()))]));
+        }
         if let Some(workspace) = workspace_prompt(app, hunt_session_id) {
             append.push('\n');
             append.push_str(&workspace);

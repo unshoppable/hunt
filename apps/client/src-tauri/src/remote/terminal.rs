@@ -152,7 +152,7 @@ fn remote_command(process: &TerminalTarget, view: &str) -> Result<String, String
 }
 
 /// `args` run on the VM as the user `agent`, in its login environment and home folder.
-fn as_agent(args: &[&str]) -> String {
+pub(super) fn as_agent(args: &[&str]) -> String {
     let mut sudo = vec!["-n", "-iu", "agent"];
     sudo.extend_from_slice(args);
     shell_command("sudo", &sudo)

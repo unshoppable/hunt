@@ -7,8 +7,8 @@
 //! the terminal logs both ways while the session is connected (`transcript_channel.rs`, `transcript_sync.rs`), reading
 //! what a session's relay does while its VM runs (`status_channel.rs`), adopting session VMs no local session knows
 //! (`adoption.rs`), keeping the files of the VM and the local worktree in sync (`sync.rs`), committing and pushing on
-//! the VM for the changelist (`commit.rs`), previews (`preview.rs`) and terminals attached to the VM's tmux session
-//! (`terminal.rs`). Knows nothing about Tauri; `session/commands/` owns the commands.
+//! the VM for the changelist (`commit.rs`), previews (`preview.rs`), terminals attached to the VM's tmux session
+//! (`terminal.rs`) and the script through which a sub chat's agent on this Mac runs a command there (`vm_command.rs`). Knows nothing about Tauri; `session/commands/` owns the commands.
 
 pub mod adoption;
 pub mod api;
@@ -34,6 +34,7 @@ pub mod transcript;
 pub mod transcript_channel;
 pub mod transcript_sync;
 pub mod vm;
+pub mod vm_command;
 
 pub use gateway::{gateway_vm, VmSettings};
 pub use hunt_ctl::{hunt_ctl, hunt_ctl_with_input, local_token_input, relay_activity, relay_conversation, relay_stream_command, start_relay, token_input};

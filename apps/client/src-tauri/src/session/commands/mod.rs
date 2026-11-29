@@ -268,6 +268,19 @@ fn local_start(record: &SessionRecord) -> SessionStart {
     }
 }
 
+/// Writes `.hunt/vm` (`remote::vm_command`) into the worktree of `record`, whose agent runs on this Mac, when its
+/// family's session runs on a VM whose worktree is known, and removes it otherwise, so a session brought back loses it.
+async fn prepare_vm_command(app: &AppHandle, record: &SessionRecord) -> Result<(), String> {
+    let target = match record.parent_id {
+        Some(parent_id) => store::find_session(app, parent_id)?.remote,
+        None => record.remote.clone(),
+    };
+    match target.filter(|target| !target.worktree_path.as_os_str().is_empty()) {
+        Some(target) => crate::remote::vm_command::prepare(&record.worktree_path, &target, &ssh_dir()?).await,
+        None => crate::remote::vm_command::remove(&record.worktree_path),
+    }
+}
+
 /// Connects the agent of `record` with `start` (its selection, if any, goes into the system prompt), stores the
 /// ACP session ID it got, registers the live session and starts watching its worktree for the diagram and for changes
 /// from outside; a remote session starts syncing its files. The store may change while the agent starts (attribution, summary, or the session
@@ -283,13 +296,17 @@ async fn activate(
 ) -> Result<SessionView, String> {
     let id = record.id;
     let sync_owner = transport.sync_owner();
-    // An agent on this Mac finds the worktree's tmux and `hunt-client`, which its system prompt names, ready.
+    // An agent on this Mac finds the worktree's tmux, `hunt-client` and, as a sub chat of a remote session, the VM's
+    // command, which its system prompt names, ready.
     if sync_owner.is_none() && record.worktree_path.is_dir() {
         if let Err(error) = LocalTmux::prepare(&record.worktree_path, record.parent_id.unwrap_or(id)).await {
             eprintln!("preparing the tmux of session {id} failed: {error}");
         }
         if let Err(error) = control::prepare_client(app, &record.worktree_path) {
             eprintln!("preparing hunt-client for session {id} failed: {error}");
+        }
+        if let Err(error) = prepare_vm_command(app, &record).await {
+            eprintln!("preparing the VM command for session {id} failed: {error}");
         }
     }
     // The guardrail skill exists before the system prompt quotes its criteria.

@@ -3,7 +3,7 @@ import { DANGER_BUTTON_XS, GHOST_BUTTON_XS, ICON_BUTTON_XS } from "../../ui/butt
 import { confirmDestructive } from "../../ui/confirm.utils";
 import { CloseIcon, PlusIcon, TrashIcon } from "../../ui/Icons";
 import { addColumn, moveColumn, relationshipsOf, removeColumn, updateColumn, updateTable } from "./erd-edit.utils";
-import { ColorField, CommitInput, CommitTextarea, INPUT, SECTION_LABEL } from "./EditorFields";
+import { ColorField, CommitInput, CommitTextarea, EditorAside, INPUT, SECTION_LABEL } from "./EditorFields";
 import { updateNode } from "./shape-edit.utils";
 
 /**
@@ -50,7 +50,7 @@ export function TableEditor({
   };
 
   return (
-    <aside aria-label={`Edit table ${table.label}`} className="flex w-[400px] shrink-0 flex-col border-l border-(--line) bg-(--surface-chat) text-[13px]">
+    <EditorAside pane="table" ariaLabel={`Edit table ${table.label}`}>
       <div className="flex items-center gap-2 border-b border-(--line) px-3 py-2">
         <span className={`flex-1 ${SECTION_LABEL}`}>Table</span>
         <button type="button" onClick={onClose} aria-label="Close editor" title="Close editor" className={ICON_BUTTON_XS}>
@@ -134,7 +134,7 @@ export function TableEditor({
           <TrashIcon /> Delete table
         </button>
       </div>
-    </aside>
+    </EditorAside>
   );
 }
 

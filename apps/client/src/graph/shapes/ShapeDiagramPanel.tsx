@@ -20,10 +20,11 @@ import { errorText } from "../../ui/error-text.utils";
 import { DiagramStatusBadge, DiagramTypeDropdown, GenerateSplitButton, SaveDiagramButton } from "../DiagramToolbar";
 import { DIAGRAM_TYPES, KINDS_BY_TYPE } from "../diagram-types.constants";
 import { addColumn, addRelationship, addTable, emptyErd, serializeShapeDiagram, updateColumn } from "./erd-edit.utils";
-import { addEdge, addGroup, addNode, clearPositions, deletionOf, emptyDiagram, setBends, setPositions } from "./shape-edit.utils";
+import { addEdge, addGroup, addNode, clearPositions, deletionOf, emptyDiagram, setBends, setPositions, updateEdge, updateGroup, updateNode } from "./shape-edit.utils";
 import { placeWithoutOverlaps } from "./element-overlap.utils";
 import { decorateShapeFlow, hasManualChanges, layoutShapeDiagram, portColumn, shapeNodeSize, withoutDeleted, type ShapeDiagramFlowNode, type ShapeFlowEdge, type ShapeFocus } from "./shape-diagram.utils";
 import { CHANGE_COLOR, CrowFootDefs, EdgeBendsContext, SHAPE_EDGE_TYPES, SHAPE_NODE_TYPES, TableColumnEditsContext, type TableColumnEdits } from "./ShapeNodes";
+import { ShapeTextEditsContext, type ShapeTextEdits } from "./ShapeText";
 import { parseShapeDiagram } from "./shape-schema.utils";
 import { kindName, ShapeElementEditor } from "./ShapeElementEditor";
 import { removeColumnAfterAsking, TableEditor } from "./TableEditor";
@@ -49,7 +50,8 @@ export type ShapeDiagramSource = { kind: "generated"; type: ShapeDiagramType } |
  * its diagram file, validated and laid out with ELK inside React Flow in Hunt's fixed style, or placed where the user
  * dragged its elements. Hovering an edge shows its description, hovering a node lights its edges; everything else
  * fades meanwhile. Every diagram is editable: a click on an element, connection or boundary label opens its editor
- * beside the canvas (the table editor for an ERD table). The tools floating at the bottom of the canvas (`ShapeToolbar`)
+ * beside the canvas (the table editor for an ERD table), a double click on a text edits it in place, and a text the
+ * canvas cuts shows in full while the mouse rests on its element. The tools floating at the bottom of the canvas (`ShapeToolbar`)
  * place an element of the picked kind where the canvas is clicked next, connect the two elements clicked next, add
  * boundaries and offer Auto-layout; dragging from the dot under an element (beside a column of an ERD table) connects
  * it too, and dragging an element fixes the positions of all of them until Auto-layout drops them again. The editor's
@@ -234,6 +236,19 @@ export function ShapeDiagramPanel({ sessionId, source }: { sessionId: string; so
           }
         : null,
     [diagram, isErd, applyEdit],
+  );
+
+  /** The edits a double click on a text of the canvas makes, on the diagram as it stands. */
+  const textEdits = useMemo(
+    (): ShapeTextEdits | null =>
+      diagram
+        ? {
+            editNode: (id, patch) => applyEdit(updateNode(diagram, id, patch)),
+            renameGroup: (id, label) => applyEdit(updateGroup(diagram, id, { label })),
+            relabelEdge: (id, label) => applyEdit(updateEdge(diagram, id, { label })),
+          }
+        : null,
+    [diagram, applyEdit],
   );
 
   const select = (next: ShapeSelection, isNew = false) => {
@@ -487,6 +502,7 @@ export function ShapeDiagramPanel({ sessionId, source }: { sessionId: string; so
           <ReactFlowProvider key={`${view.version}:${zoomScale}`}>
             <EdgeBendsContext.Provider value={moveConnection}>
             <TableColumnEditsContext.Provider value={columnEdits}>
+            <ShapeTextEditsContext.Provider value={textEdits}>
             {diagram !== undefined ? (
               <ReactFlow
                 nodes={nodes}
@@ -557,6 +573,7 @@ export function ShapeDiagramPanel({ sessionId, source }: { sessionId: string; so
             {diagram !== undefined && !shownDiagram?.nodes.length ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-neutral-500">{emptyText}</div>
             ) : null}
+            </ShapeTextEditsContext.Provider>
             </TableColumnEditsContext.Provider>
             </EdgeBendsContext.Provider>
           </ReactFlowProvider>

@@ -4,7 +4,7 @@ import { DANGER_BUTTON_XS, ICON_BUTTON_XS } from "../../ui/buttons.constants";
 import { Dropdown } from "../../ui/Dropdown";
 import { CloseIcon, TrashIcon } from "../../ui/Icons";
 import { KINDS_BY_TYPE } from "../diagram-types.constants";
-import { ColorField, CommitInput, CommitTextarea, INPUT, SECTION_LABEL } from "./EditorFields";
+import { ColorField, CommitInput, CommitTextarea, EditorAside, INPUT, SECTION_LABEL } from "./EditorFields";
 import { shapeEdgeId } from "./shape-diagram.utils";
 import { updateEdge, updateGroup, updateNode } from "./shape-edit.utils";
 
@@ -169,7 +169,7 @@ export function ShapeElementEditor({
 
 function EditorFrame({ title, onClose, deleteLabel, onDelete, children }: { title: string; onClose: () => void; deleteLabel: string; onDelete: () => void; children: React.ReactNode }) {
   return (
-    <aside aria-label={`Edit ${title.toLowerCase()}`} className="flex w-[320px] shrink-0 flex-col border-l border-(--line) bg-(--surface-chat) text-[13px]">
+    <EditorAside pane="element" ariaLabel={`Edit ${title.toLowerCase()}`}>
       <div className="flex items-center gap-2 border-b border-(--line) px-3 py-2">
         <span className={`flex-1 ${SECTION_LABEL}`}>{title}</span>
         <button type="button" onClick={onClose} aria-label="Close editor" title="Close editor" className={ICON_BUTTON_XS}>
@@ -182,7 +182,7 @@ function EditorFrame({ title, onClose, deleteLabel, onDelete, children }: { titl
           <TrashIcon /> {deleteLabel}
         </button>
       </div>
-    </aside>
+    </EditorAside>
   );
 }
 

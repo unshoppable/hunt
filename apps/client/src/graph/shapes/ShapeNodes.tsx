@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -18,6 +18,7 @@ import type { ShapeChange, ShapeKind, TableColumn } from "./shape-diagram.types"
 import { CONTEXT_EDGE_DASH, EDGE_COLOR, EDGE_COLOR_HIGHLIGHTED, LABEL_HEIGHT, MAX_LABEL_WIDTH, orthogonalPath, pathMidpoint } from "../layout.utils";
 import { COLOR_STYLE } from "./shape-color.constants";
 import { PlusIcon, TrashIcon } from "../../ui/Icons";
+import { EditableText, FullTextTooltip, InlineTextInput, ShapeTextEditsContext, hasClippedText } from "./ShapeText";
 import { carryRoute, isMovableSegment, moveSegment, routeAroundObstacles, routeThroughBends, routedWire, stubRoute, type Obstacle, type RouteEnd, type RoutedConnection } from "./edge-route.utils";
 import {
   TABLE_ADD_ROW_HEIGHT,
@@ -94,12 +95,30 @@ function ChangeTag({ change }: { change?: ShapeChange }) {
   return <span className={`absolute -top-2.5 right-2 rounded-md border px-1.5 text-[11px] leading-4 font-medium ${CHANGE_TAG[change]}`}>{change}</span>;
 }
 
-/** The element's label on one line and its description as a muted second line; both show in full in the tooltip. */
-function Caption({ label, description, className = "" }: { label: string; description?: string; className?: string }) {
+/**
+ * The label of the element `id` on one line and its description as a muted second line; both show in full in the
+ * element's tooltip, and a double click on either edits it in place.
+ */
+function Caption({ id, label, description, className = "" }: { id: string; label: string; description?: string; className?: string }) {
+  const edits = useContext(ShapeTextEditsContext);
   return (
-    <div className={`flex min-w-0 flex-col items-center text-center ${className}`} title={description ? `${label}\n${description}` : label}>
-      <span className="w-full truncate text-[13px] font-medium">{label}</span>
-      {description ? <span className="w-full truncate text-[12px] text-neutral-400">{description}</span> : null}
+    <div className={`flex min-w-0 flex-col items-center text-center ${className}`}>
+      <EditableText
+        value={label}
+        ariaLabel="Element name"
+        className="w-full truncate text-[13px] font-medium"
+        inputClassName="w-full text-center text-[13px] font-medium"
+        onCommit={edits ? (next) => edits.editNode(id, { label: next }) : null}
+      />
+      {description ? (
+        <EditableText
+          value={description}
+          ariaLabel="Element description"
+          className="w-full truncate text-[12px] text-neutral-400"
+          inputClassName="w-full text-center text-[12px]"
+          onCommit={edits ? (next) => edits.editNode(id, { description: next }) : null}
+        />
+      ) : null}
     </div>
   );
 }
@@ -118,45 +137,60 @@ function VerticalHandles() {
 }
 
 /** A system, external system, container, state (rounded) or action (with its actor above the label) as a box. */
-export const BoxNodeView = memo(function BoxNodeView({ data }: NodeProps<ShapeFlowNode>) {
+export const BoxNodeView = memo(function BoxNodeView({ id, data }: NodeProps<ShapeFlowNode>) {
+  const edits = useContext(ShapeTextEditsContext);
+  const actor = data.kind === "action" ? data.actor : undefined;
   const style = data.color ? `${COLOR_STYLE[data.color].box} text-neutral-100 ${BOX_OUTLINE[data.kind] ?? ""}` : (BOX_STYLE[data.kind as keyof typeof BOX_STYLE] ?? BOX_STYLE.action);
   return (
-    <div className={`relative flex h-full w-full flex-col items-center justify-center rounded-lg border px-3 py-2 ${style} ${data.change ? CHANGE_RING[data.change] : ""}`}>
+    <FullTextTooltip
+      actor={actor}
+      label={data.label}
+      description={data.description}
+      className={`relative flex h-full w-full flex-col items-center justify-center rounded-lg border px-3 py-2 ${style} ${data.change ? CHANGE_RING[data.change] : ""}`}
+    >
       <VerticalHandles />
       <ChangeTag change={data.change} />
-      {data.kind === "action" && data.actor ? (
-        <span className="w-full truncate text-center text-[11px] tracking-wide text-neutral-400 uppercase" title={data.actor}>
-          {data.actor}
-        </span>
+      {actor ? (
+        <EditableText
+          value={actor}
+          ariaLabel="Actor"
+          className="w-full truncate text-center text-[11px] tracking-wide text-neutral-400 uppercase"
+          inputClassName="w-full text-center text-[11px]"
+          onCommit={edits ? (next) => edits.editNode(id, { actor: next }) : null}
+        />
       ) : null}
-      <Caption label={data.label} description={data.description} className="w-full" />
-    </div>
+      <Caption id={id} label={data.label} description={data.description} className="w-full" />
+    </FullTextTooltip>
   );
 });
 
 /** A person: head and shoulders above the label. */
-export const PersonNodeView = memo(function PersonNodeView({ data }: NodeProps<ShapeFlowNode>) {
+export const PersonNodeView = memo(function PersonNodeView({ id, data }: NodeProps<ShapeFlowNode>) {
   return (
-    <div className={`relative flex h-full w-full flex-col items-center justify-center rounded-2xl border px-3 py-2 ${data.color ? `${COLOR_STYLE[data.color].box} text-neutral-100` : PERSON_STYLE} ${data.change ? CHANGE_RING[data.change] : ""}`}>
+    <FullTextTooltip
+      label={data.label}
+      description={data.description}
+      className={`relative flex h-full w-full flex-col items-center justify-center rounded-2xl border px-3 py-2 ${data.color ? `${COLOR_STYLE[data.color].box} text-neutral-100` : PERSON_STYLE} ${data.change ? CHANGE_RING[data.change] : ""}`}
+    >
       <VerticalHandles />
       <ChangeTag change={data.change} />
       <svg viewBox="0 0 24 24" className={`mb-1 size-6 shrink-0 ${data.color ? COLOR_STYLE[data.color].icon : PERSON_ICON_STYLE}`} aria-hidden="true">
         <circle cx="12" cy="7" r="4.5" />
         <path d="M3 22a9 9 0 0 1 18 0z" />
       </svg>
-      <Caption label={data.label} description={data.description} className="w-full" />
-    </div>
+      <Caption id={id} label={data.label} description={data.description} className="w-full" />
+    </FullTextTooltip>
   );
 });
 
 /** A database as a cylinder. */
-export const DatabaseNodeView = memo(function DatabaseNodeView({ data }: NodeProps<ShapeFlowNode>) {
+export const DatabaseNodeView = memo(function DatabaseNodeView({ id, data }: NodeProps<ShapeFlowNode>) {
   const { width, height } = data;
   const inset = SHAPE_STROKE;
   const rx = (width - 2 * inset) / 2;
   const body = `M${inset} ${CAP_RADIUS + inset} A${rx} ${CAP_RADIUS} 0 0 0 ${width - inset} ${CAP_RADIUS + inset} V${height - CAP_RADIUS - inset} A${rx} ${CAP_RADIUS} 0 0 1 ${inset} ${height - CAP_RADIUS - inset} Z`;
   return (
-    <div className={`relative h-full w-full ${data.change ? `rounded-xl ${CHANGE_RING[data.change]}` : ""}`}>
+    <FullTextTooltip label={data.label} description={data.description} className={`relative h-full w-full ${data.change ? `rounded-xl ${CHANGE_RING[data.change]}` : ""}`}>
       <VerticalHandles />
       <ChangeTag change={data.change} />
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className={`absolute inset-0 ${data.color ? COLOR_STYLE[data.color].svg : DATABASE_STYLE}`} strokeWidth={SHAPE_STROKE} aria-hidden="true">
@@ -164,20 +198,20 @@ export const DatabaseNodeView = memo(function DatabaseNodeView({ data }: NodePro
         <ellipse cx={width / 2} cy={CAP_RADIUS + inset} rx={rx} ry={CAP_RADIUS} fill="none" />
       </svg>
       <div className="absolute inset-x-3 top-0 bottom-0 flex items-center justify-center text-neutral-100" style={{ paddingTop: CAP_RADIUS * 2 }}>
-        <Caption label={data.label} description={data.description} className="w-full" />
+        <Caption id={id} label={data.label} description={data.description} className="w-full" />
       </div>
-    </div>
+    </FullTextTooltip>
   );
 });
 
 /** A queue as a horizontal pipe, open at its right end. */
-export const QueueNodeView = memo(function QueueNodeView({ data }: NodeProps<ShapeFlowNode>) {
+export const QueueNodeView = memo(function QueueNodeView({ id, data }: NodeProps<ShapeFlowNode>) {
   const { width, height } = data;
   const inset = SHAPE_STROKE;
   const ry = (height - 2 * inset) / 2;
   const body = `M${CAP_RADIUS + inset} ${inset} H${width - CAP_RADIUS - inset} A${CAP_RADIUS} ${ry} 0 0 1 ${width - CAP_RADIUS - inset} ${height - inset} H${CAP_RADIUS + inset} A${CAP_RADIUS} ${ry} 0 0 1 ${CAP_RADIUS + inset} ${inset} Z`;
   return (
-    <div className={`relative h-full w-full ${data.change ? `rounded-full ${CHANGE_RING[data.change]}` : ""}`}>
+    <FullTextTooltip label={data.label} description={data.description} className={`relative h-full w-full ${data.change ? `rounded-full ${CHANGE_RING[data.change]}` : ""}`}>
       <VerticalHandles />
       <ChangeTag change={data.change} />
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className={`absolute inset-0 ${data.color ? COLOR_STYLE[data.color].svg : QUEUE_STYLE}`} strokeWidth={SHAPE_STROKE} aria-hidden="true">
@@ -185,9 +219,9 @@ export const QueueNodeView = memo(function QueueNodeView({ data }: NodeProps<Sha
         <ellipse cx={width - CAP_RADIUS - inset} cy={height / 2} rx={CAP_RADIUS} ry={ry} fill="none" />
       </svg>
       <div className="absolute inset-y-0 flex items-center justify-center text-neutral-100" style={{ left: CAP_RADIUS * 2, right: CAP_RADIUS * 3 }}>
-        <Caption label={data.label} description={data.description} className="w-full" />
+        <Caption id={id} label={data.label} description={data.description} className="w-full" />
       </div>
-    </div>
+    </FullTextTooltip>
   );
 });
 
@@ -196,7 +230,7 @@ export const TerminalNodeView = memo(function TerminalNodeView({ data }: NodePro
   const { width, height } = data;
   const radius = Math.min(width, height) / 2 - SHAPE_STROKE;
   return (
-    <div className={`relative h-full w-full ${data.change ? `rounded-full ${CHANGE_RING[data.change]}` : ""}`} title={data.description ? `${data.label}\n${data.description}` : data.label}>
+    <FullTextTooltip isAlways label={data.label} description={data.description} className={`relative h-full w-full ${data.change ? `rounded-full ${CHANGE_RING[data.change]}` : ""}`}>
       <VerticalHandles />
       <ChangeTag change={data.change} />
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className={`absolute inset-0 ${TERMINAL_STYLE}`} strokeWidth={SHAPE_STROKE} role="img" aria-label={data.label}>
@@ -209,26 +243,33 @@ export const TerminalNodeView = memo(function TerminalNodeView({ data }: NodePro
           </>
         )}
       </svg>
-    </div>
+    </FullTextTooltip>
   );
 });
 
 /** A decision as a diamond with the question inside; the text wraps to two lines before it is cut. */
-export const DecisionNodeView = memo(function DecisionNodeView({ data }: NodeProps<ShapeFlowNode>) {
+export const DecisionNodeView = memo(function DecisionNodeView({ id, data }: NodeProps<ShapeFlowNode>) {
+  const edits = useContext(ShapeTextEditsContext);
   const { width, height } = data;
   const inset = SHAPE_STROKE;
   const points = `${width / 2},${inset} ${width - inset},${height / 2} ${width / 2},${height - inset} ${inset},${height / 2}`;
   return (
-    <div className={`relative h-full w-full ${data.change ? `rounded-xl ${CHANGE_RING[data.change]}` : ""}`}>
+    <FullTextTooltip label={data.label} description={data.description} className={`relative h-full w-full ${data.change ? `rounded-xl ${CHANGE_RING[data.change]}` : ""}`}>
       <VerticalHandles />
       <ChangeTag change={data.change} />
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className={`absolute inset-0 ${data.color ? COLOR_STYLE[data.color].svg : DECISION_STYLE}`} strokeWidth={SHAPE_STROKE} strokeLinejoin="round" aria-hidden="true">
         <polygon points={points} />
       </svg>
-      <div className="absolute inset-y-0 flex items-center justify-center text-center text-neutral-100" style={{ left: width * 0.22, right: width * 0.22 }} title={data.description ? `${data.label}\n${data.description}` : data.label}>
-        <span className="line-clamp-2 text-[12px] leading-snug font-medium">{data.label}</span>
+      <div className="absolute inset-y-0 flex items-center justify-center text-center text-neutral-100" style={{ left: width * 0.22, right: width * 0.22 }}>
+        <EditableText
+          value={data.label}
+          ariaLabel="Element name"
+          className="line-clamp-2 text-[12px] leading-snug font-medium"
+          inputClassName="w-full text-center text-[12px] font-medium"
+          onCommit={edits ? (next) => edits.editNode(id, { label: next }) : null}
+        />
       </div>
-    </div>
+    </FullTextTooltip>
   );
 });
 
@@ -259,35 +300,6 @@ export type TableColumnEdits = {
   removeColumn: (tableId: string, index: number) => void;
 };
 export const TableColumnEditsContext = createContext<TableColumnEdits | null>(null);
-
-/** The name field of a column being renamed on the card: Enter or blur commits, Escape keeps the name. */
-function ColumnNameInput({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
-  const isCancelled = useRef(false);
-  return (
-    <input
-      type="text"
-      defaultValue={name}
-      autoFocus
-      spellCheck={false}
-      aria-label="Column name"
-      className="nodrag nopan h-6 min-w-0 flex-1 rounded border border-blue-400/70 bg-(--surface-input) px-1 text-[13px] text-neutral-100 outline-none"
-      onFocus={(event) => event.currentTarget.select()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          isCancelled.current = true;
-          event.currentTarget.blur();
-        }
-      }}
-      onBlur={(event) => onDone(isCancelled.current ? null : event.currentTarget.value)}
-    />
-  );
-}
 
 /**
  * One column row of a table: the name, a key icon behind it for a primary key, and the type muted on the right. A
@@ -332,7 +344,7 @@ function TableRow({
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">
         {isEditing ? (
-          <ColumnNameInput name={column.name} onDone={onRename} />
+          <InlineTextInput value={column.name} ariaLabel="Column name" className="h-6 min-w-0 flex-1 text-[13px]" onDone={onRename} />
         ) : (
           <span className={`min-w-0 truncate text-[13px] ${isLit ? "text-sky-100" : column.isPrimaryKey ? "font-medium text-neutral-100" : "text-neutral-200"}`}>{column.name}</span>
         )}
@@ -375,6 +387,7 @@ export const TableNodeView = memo(function TableNodeView({ id, data }: NodeProps
   // The index of the column whose name is being edited on the card; a column just added takes the next index.
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const edits = useContext(TableColumnEditsContext);
+  const textEdits = useContext(ShapeTextEditsContext);
   const drop = useConnection((connection) => ({
     isTarget: connection.inProgress && connection.fromNode.id !== id,
     port: connection.inProgress && connection.toNode?.id === id ? connection.toHandle?.id : null,
@@ -407,14 +420,33 @@ export const TableNodeView = memo(function TableNodeView({ id, data }: NodeProps
       <div
         className={`flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-xl border bg-(--surface-inset) text-neutral-100 shadow-lg shadow-black/30 transition-[opacity,box-shadow] duration-150 ${tone.card} ${ring} ${data.isMuted ? "opacity-40" : ""}`}
       >
-        <div className={`flex shrink-0 flex-col justify-center gap-0.5 border-b border-white/10 px-3 ${tone.header}`} style={{ height: tableHeaderHeight(data) }} title={data.description ? `${data.label}\n${data.description}` : data.label}>
+        <FullTextTooltip
+          label={data.label}
+          description={data.description}
+          className={`flex shrink-0 flex-col justify-center gap-0.5 border-b border-white/10 px-3 ${tone.header}`}
+          style={{ height: tableHeaderHeight(data) }}
+        >
           <div className="flex items-center gap-2">
             <TableIcon className="size-3.5 shrink-0 text-neutral-400" />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold uppercase">{data.label}</span>
+            <EditableText
+              value={data.label}
+              ariaLabel="Table name"
+              className="min-w-0 flex-1 truncate text-[13px] font-semibold uppercase"
+              inputClassName="min-w-0 flex-1 text-[13px] font-semibold"
+              onCommit={textEdits ? (next) => textEdits.editNode(id, { label: next }) : null}
+            />
             {data.change ? <span className={`shrink-0 rounded border px-1.5 text-[10px] leading-4 font-semibold tracking-wide uppercase ${CHANGE_TAG[data.change]}`}>{data.change}</span> : null}
           </div>
-          {data.description ? <span className="truncate text-[12px] text-neutral-400">{data.description}</span> : null}
-        </div>
+          {data.description ? (
+            <EditableText
+              value={data.description}
+              ariaLabel="Table description"
+              className="truncate text-[12px] text-neutral-400"
+              inputClassName="w-full text-[12px]"
+              onCommit={textEdits ? (next) => textEdits.editNode(id, { description: next }) : null}
+            />
+          ) : null}
+        </FullTextTooltip>
         <div className="divide-y divide-white/5">
           {columns.map((column, index) => (
             <TableRow
@@ -462,14 +494,15 @@ export const TableNodeView = memo(function TableNodeView({ id, data }: NodeProps
  * Dashed area behind the elements of one boundary, labeled in its top-left corner. Like the folder areas of the
  * dependency diagram it never catches the mouse, so edges inside it stay hoverable.
  */
-export const BoundaryGroupView = memo(function BoundaryGroupView({ data }: NodeProps<BoundaryFlowNode>) {
+export const BoundaryGroupView = memo(function BoundaryGroupView({ id, data }: NodeProps<BoundaryFlowNode>) {
+  const edits = useContext(ShapeTextEditsContext);
   return (
     <div className={`pointer-events-none relative h-full w-full rounded-xl border ${BOUNDARY_STYLE} ${data.change ? CHANGE_RING[data.change] : ""}`}>
       <ChangeTag change={data.change} />
       <div className="px-2 pt-2">
-        <span className="pointer-events-auto inline-block max-w-full truncate rounded-md bg-(--xy-background-color) px-1 py-0.5 text-[12px] text-neutral-400" title={data.label}>
-          {data.label}
-        </span>
+        <FullTextTooltip label={data.label} className="pointer-events-auto inline-flex max-w-full rounded-md bg-(--xy-background-color) px-1 py-0.5 text-[12px] text-neutral-400">
+          <EditableText value={data.label} ariaLabel="Boundary name" className="min-w-0 truncate" inputClassName="text-[12px]" onCommit={edits ? (next) => edits.renameGroup(id, next) : null} />
+        </FullTextTooltip>
       </div>
     </div>
   );
@@ -608,7 +641,7 @@ function routedWiresExcept(state: ReactFlowState, id: string): RoutedConnection[
  * markers come from the layout (arrowheads, or crow's feet for an ERD). The label sits on the box ELK reserved for
  * it or, off ELK's route, on the middle of the drawn path; an edge without either (an ERD relationship) shows its
  * label only in the hover card, which floats above the label box or the middle of the route while the mouse is on
- * the edge or its label.
+ * the edge or its label; the card also carries a label its box cuts. A double click on the label edits it in place.
  */
 export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
   const { id, source: sourceId, target: targetId, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerStart, markerEnd, selected } = props;
@@ -618,6 +651,10 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
   const isEndDragged = useStore(useMemo(() => selectIsEndDragged(sourceId, targetId), [sourceId, targetId]));
   const zoom = useStore(selectZoom);
   const saveBends = useContext(EdgeBendsContext);
+  const textEdits = useContext(ShapeTextEditsContext);
+  const labelRef = useRef<HTMLDivElement>(null);
+  /** The label box shows less than the label, so the hover card carries the whole one. */
+  const [isLabelClipped, setIsLabelClipped] = useState(false);
   const points = data?.points;
   const bends = data?.bends;
   const sourceColumn = data?.sourceColumn;
@@ -696,11 +733,15 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
     grip.addEventListener("pointercancel", onEnd);
   };
   const hasLabelOnPath = Boolean(data?.labelCenter) || Boolean(data?.hasInlineLabel);
+  const label = data?.label;
+  useLayoutEffect(() => {
+    setIsLabelClipped(labelRef.current ? hasClippedText(labelRef.current) : false);
+  }, [label, hasLabelOnPath]);
   const labelCenter = hasLabelOnPath ? (isOnLayoutRoute ? (data?.labelCenter ?? middle) : middle) : null;
   const anchor = labelCenter ?? middle;
   const isHighlighted = Boolean(selected) || Boolean(data?.isHovered) || Boolean(data?.isLit) || isLabelHovered;
   const isMuted = Boolean(data?.isMuted) && !isHighlighted;
-  const showsLabelInCard = !labelCenter && Boolean(data?.label);
+  const showsLabelInCard = (!labelCenter || isLabelClipped) && Boolean(data?.label);
   const showsCard = (Boolean(data?.isHovered) || isLabelHovered) && (showsLabelInCard || Boolean(data?.description));
   const stroke = isHighlighted ? EDGE_COLOR_HIGHLIGHTED : EDGE_COLOR;
   return (
@@ -740,16 +781,16 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
       {labelCenter && data?.label ? (
         <EdgeLabelRenderer>
           <div
+            ref={labelRef}
             data-edge-id={id}
-            title={data.label}
             onMouseEnter={() => setIsLabelHovered(true)}
             onMouseLeave={() => setIsLabelHovered(false)}
             style={{ transform: `translate(-50%, -50%) translate(${labelCenter.x}px, ${labelCenter.y}px)`, maxWidth: MAX_LABEL_WIDTH }}
-            className={`nodrag nopan pointer-events-auto absolute truncate rounded-md border px-2 py-[3px] text-[12px] leading-[18px] transition-colors duration-150 ${
+            className={`nodrag nopan pointer-events-auto absolute flex rounded-md border px-2 py-[3px] text-[12px] leading-[18px] transition-colors duration-150 ${
               isHighlighted ? "border-white/30 bg-(--surface-inset) text-neutral-100" : `border-transparent bg-(--surface-chat) ${isMuted ? "text-neutral-400/30" : "text-neutral-400"}`
             }`}
           >
-            {data.label}
+            <EditableText value={data.label} ariaLabel="Connection label" className="min-w-0 truncate" inputClassName="text-[12px]" onCommit={textEdits ? (next) => textEdits.relabelEdge(id, next) : null} />
           </div>
         </EdgeLabelRenderer>
       ) : null}

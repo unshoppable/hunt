@@ -1,3 +1,9 @@
+## 0.173.0 (2026-11-29)
+
+### 🚀 Features
+
+- **client:** let a sub chat of a remote session run commands on the session's VM ([9c1c3a93](https://github.com/unshoppable/hunt/commit/9c1c3a93))
+
 ## 0.172.0 (2026-11-29)
 
 ### 🚀 Features

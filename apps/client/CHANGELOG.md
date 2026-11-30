@@ -1,3 +1,9 @@
+## 0.173.1 (2026-11-30)
+
+### 🩹 Fixes
+
+- **client:** keep Browser clickable and open the VM's previews from a sub session ([e993efff](https://github.com/unshoppable/hunt/commit/e993efff))
+
 ## 0.173.0 (2026-11-29)
 
 ### 🚀 Features

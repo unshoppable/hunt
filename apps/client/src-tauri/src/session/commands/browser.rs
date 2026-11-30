@@ -37,7 +37,7 @@ pub fn close_desktop(app: &AppHandle, id: Uuid) {
 }
 
 /// The apps of the local session `id` that show a page now (see `crate::agent::app_pages`); none for a remote session,
-/// whose pages the window reads from its preview (`preview_status`). "Browser" is enabled while there is one.
+/// whose pages the window reads from its preview (`preview_status`). The tooltip of "Browser" names them.
 #[tauri::command]
 pub async fn browser_pages(app: AppHandle, id: Uuid) -> Result<Vec<AppPage>, String> {
     let record = store::find_session(&app, id)?;
@@ -56,7 +56,7 @@ pub async fn browser_open(app: AppHandle, id: Uuid) -> Result<(), String> {
 /// Opens the Chrome of the session `id` with a copy of its repository's profile unless it runs; with `raises`, its
 /// window comes to the front with a tab for each app of the session that shows a page and has none yet: at
 /// `localhost` for a local session, at the preview URLs of its VM for a remote one, whose agent drives the Chromium on
-/// the VM instead. Its review widget lists the main session of the worktree and its sub sessions (`review_sessions`);
+/// the VM instead, and for a sub session of a remote one. Its review widget lists the main session of the worktree and its sub sessions (`review_sessions`);
 /// its annotations go to the windows as `review:annotation` for the session the widget names (`ReviewSessions::target`),
 /// each with the screenshot of its element (see `save_screenshot`) when Hunt could capture it. The command and the
 /// control socket (`super::control`) use it.
@@ -88,8 +88,8 @@ pub async fn open_browser(app: &AppHandle, id: Uuid, raises: bool) -> Result<(),
     });
     let pages = if !raises {
         Vec::new()
-    } else if record.remote.is_some() {
-        let status = super::remote::preview_status(app.clone(), app.state::<SessionRegistry>(), id)
+    } else if let Some(remote_id) = family_remote_id(app, &record) {
+        let status = super::remote::preview_status(app.clone(), app.state::<SessionRegistry>(), remote_id)
             .await
             .map_err(|error| format!("failed to open the browser: {error}"))?;
         app_pages::remote_pages(&status)
@@ -98,6 +98,16 @@ pub async fn open_browser(app: &AppHandle, id: Uuid, raises: bool) -> Result<(),
     };
     let urls: Vec<String> = pages.into_iter().map(|page| page.url).collect();
     app.state::<BrowserRegistry>().open(id, &record.repo_path, &browser_dir, ReviewHooks { on_annotation, sessions }, raises, &urls).await
+}
+
+/// The session whose VM runs the apps of `record`: itself when it is remote, its family's session when that one is
+/// (a sub session runs on this Mac and has no VM of its own); none for a local family.
+fn family_remote_id(app: &AppHandle, record: &SessionRecord) -> Option<Uuid> {
+    if record.remote.is_some() {
+        return Some(record.id);
+    }
+    let parent = store::find_session(app, record.parent_id?).ok()?;
+    parent.remote.map(|_| parent.id)
 }
 
 /// The sessions among `records` an annotation of the Chrome of the session `id` can go to: the main session of its

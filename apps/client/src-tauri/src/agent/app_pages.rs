@@ -1,7 +1,7 @@
 //! The pages of a session's apps: the services of the worktree's hunt.json (`crate::services`) marked
 //! `"frontend": true` whose port accepts connections, on this Mac for a local session and on its VM for a remote one,
-//! whose pages are those of its preview (`crate::remote::preview`). The inspector's "Browser" stays disabled until one
-//! does and opens a tab of the session's Chrome for each (`crate::agent::browser`). Knows nothing about Tauri;
+//! whose pages are those of its preview (`crate::remote::preview`). The inspector's "Browser" names them
+//! and opens a tab of the session's Chrome for each (`crate::agent::browser`). Knows nothing about Tauri;
 //! `session/commands/browser.rs` owns the commands.
 
 use std::path::Path;

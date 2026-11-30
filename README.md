@@ -208,8 +208,9 @@ and its screenshots as below, while its agent stays on the VM's Chromium (the *D
   `{"type":"openBrowser","session":"<session id>"}` to the control socket and waits for `{"ok":true}`) or with
   "Browser" beside the inspector's Terminal tab
   (`browser_open`), which also brings a running Chrome's window to the front.
-- **App tabs**: "Browser" is enabled only while a service of the worktree's `hunt.json` marked `"frontend": true`
-  accepts connections on its `port` (`agent/app_pages.rs`, polled every 5 s by `browser_pages`). A click opens a tab at
+- **App tabs**: "Browser" can always be clicked; its tooltip names the services of the worktree's `hunt.json` marked
+  `"frontend": true` that accept connections on their `port` (`agent/app_pages.rs`, polled every 5 s by
+  `browser_pages`). A sub session of a remote session gets the previews of that session's VM. A click opens a tab at
   `http://localhost:<port>` (`https://` with `tls`) for each such service whose origin no tab shows yet: a new Chrome
   starts with them, a running one gets them over CDP (`Target.setDiscoverTargets` keeps each tab's URL), an empty tab
   is reused. For a remote session the services are those of its preview that answer on the VM (`preview_status` marks

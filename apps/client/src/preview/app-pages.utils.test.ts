@@ -10,7 +10,7 @@ describe("browserButtonTitle", () => {
     expect(browserButtonTitle([ADMIN, UI], false)).toBe("Open med-admin-ui, med-ui in this session's Chrome, which its agent drives, a tab each");
   });
 
-  it("says what enables it while no app shows a page", () => {
+  it("says what gets a tab while no app shows a page", () => {
     expect(browserButtonTitle([], false)).toContain("runs on this Mac; start one in the Terminal tab");
     expect(browserButtonTitle([], true)).toContain("answers on the VM; start one in the Terminal tab");
   });

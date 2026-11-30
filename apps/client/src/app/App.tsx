@@ -88,7 +88,7 @@ export function App() {
    * the placeholder listed until then reports no worktree.
    */
   const isCreatingActive = useHuntStore((state) => Boolean(state.activeSessionId && state.creatingIds.includes(state.activeSessionId))) && !hasActiveWorktree;
-  /** The VM the active session runs on; it adds the Desktop tab, puts the Terminal tab on the VM and hides the Browser button. */
+  /** The VM the active session runs on; it adds the Desktop tab, and puts the Terminal tab on the VM. */
   const activeRemoteInstance = useHuntStore((state) => state.sessions.find((session) => session.id === state.activeSessionId)?.remote?.vm.instance ?? null);
   /** Whether the active session reviews a pull request; only then does the PR Description tab show. */
   const isReviewingPullRequest = useHuntStore((state) => Boolean(state.sessions.find((session) => session.id === state.activeSessionId)?.pullRequest));
@@ -99,6 +99,8 @@ export function App() {
    * session's worktree, tmux server and, for a remote session, VM, so both show one panel, which stays mounted between them.
    */
   const terminalSessionId = useHuntStore((state) => state.sessions.find((session) => session.id === state.activeSessionId)?.parentId ?? state.activeSessionId);
+  /** The VM the apps of the active session's family run on, which a sub session of a remote session has none of its own for; "Browser" opens their previews. */
+  const familyRemoteInstance = useHuntStore((state) => state.sessions.find((session) => session.id === terminalSessionId)?.remote?.vm.instance ?? null);
   const activePreviewStatus = usePreviewStore((state) => (terminalSessionId && state.previews[terminalSessionId]?.status) || null);
   const activeWindows = useTerminalStore((state) => (terminalSessionId && state.windows[terminalSessionId]) || NO_SESSION_WINDOWS);
   /** A service or a process in a tmux window of the active session's family runs: a green dot marks the Terminal tab. */
@@ -118,11 +120,11 @@ export function App() {
   const openFile = useIdeStore((state) => state.openFile);
   const openBrowser = useHuntStore((state) => state.openBrowser);
   /**
-   * The frontend services of the shown session that run, on this Mac or, as its preview says, on its VM; "Browser" is
-   * enabled while there is one and opens a tab for each.
+   * The frontend services of the shown session that run, on this Mac or, as the preview of its family's session says,
+   * on its VM; "Browser" opens a tab for each and names them in its tooltip.
    */
-  const localAppPages = useAppPages(shownSessionId && !activeRemoteInstance ? shownSessionId : null);
-  const appPages = useMemo(() => (activeRemoteInstance ? remoteAppPages(activePreviewStatus) : localAppPages), [activeRemoteInstance, activePreviewStatus, localAppPages]);
+  const localAppPages = useAppPages(shownSessionId && !familyRemoteInstance ? shownSessionId : null);
+  const appPages = useMemo(() => (familyRemoteInstance ? remoteAppPages(activePreviewStatus) : localAppPages), [familyRemoteInstance, activePreviewStatus, localAppPages]);
   const ideLayout = useIdeStore((state) => (activeSessionId ? state.sessions[activeSessionId]?.layout : null) ?? EMPTY_IDE_SESSION.layout);
   const openPaths = useMemo(() => [...new Set(ideLayout.panes.flatMap((pane) => pane.tabs))], [ideLayout]);
   const fileSearch = usePopupRequest<null>();
@@ -334,9 +336,9 @@ export function App() {
                     setOpeningBrowserId(shownSessionId);
                     void openBrowser(shownSessionId).finally(() => setOpeningBrowserId((id) => (id === shownSessionId ? null : id)));
                   }}
-                  disabled={isCreatingActive || !appPages.length || isOpeningBrowser}
+                  disabled={isCreatingActive || isOpeningBrowser}
                   aria-busy={isOpeningBrowser}
-                  title={browserButtonTitle(appPages, Boolean(activeRemoteInstance))}
+                  title={browserButtonTitle(appPages, Boolean(familyRemoteInstance))}
                   className={`${TAB_BUTTON} gap-1.5 ${TAB_INACTIVE} disabled:cursor-default disabled:bg-transparent disabled:text-neutral-400 disabled:opacity-40`}
                 >
                   {isOpeningBrowser ? <Spinner className="size-3.5" /> : <GlobeIcon />}

@@ -1,3 +1,9 @@
+## 0.175.0 (2026-12-02)
+
+### 🚀 Features
+
+- **client:** hand off checkout sessions by moving them into a worktree ([67aa3a87](https://github.com/unshoppable/hunt/commit/67aa3a87))
+
 ## 0.174.0 (2026-12-02)
 
 ### 🚀 Features

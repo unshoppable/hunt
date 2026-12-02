@@ -45,12 +45,33 @@ pub struct WatchSubscription {
 /// watch when it is the worktree's first subscriber.
 pub fn subscribe(worktree: &Path, on_batch: impl Fn(&DebounceEventResult) + Send + Sync + 'static) -> Result<WatchSubscription, String> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let mut watches = WATCHES.lock().unwrap();
-    let watch = match watches.entry(worktree.to_path_buf()) {
-        Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => entry.insert(start(worktree)?),
+    let subscriber: (u64, OnBatch) = (id, Arc::new(on_batch));
+    {
+        let watches = WATCHES.lock().unwrap();
+        if let Some(watch) = watches.get(worktree) {
+            watch.subscribers.lock().unwrap().push(subscriber);
+            return Ok(WatchSubscription { worktree: worktree.to_path_buf(), id });
+        }
+    }
+    // Starting a watch takes its time, seconds on a busy machine, so it runs without the lock: the subscribers of the
+    // other worktrees, and those unsubscribing, do not wait for it. A watch another subscriber of this worktree
+    // started meanwhile wins, and this one stops again.
+    let started = start(worktree)?;
+    let unused = {
+        let mut watches = WATCHES.lock().unwrap();
+        match watches.entry(worktree.to_path_buf()) {
+            Entry::Occupied(entry) => {
+                entry.get().subscribers.lock().unwrap().push(subscriber);
+                Some(started)
+            }
+            Entry::Vacant(entry) => {
+                started.subscribers.lock().unwrap().push(subscriber);
+                entry.insert(started);
+                None
+            }
+        }
     };
-    watch.subscribers.lock().unwrap().push((id, Arc::new(on_batch)));
+    drop(unused);
     Ok(WatchSubscription { worktree: worktree.to_path_buf(), id })
 }
 

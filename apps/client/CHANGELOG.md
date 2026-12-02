@@ -1,3 +1,9 @@
+## 0.174.0 (2026-12-02)
+
+### 🚀 Features
+
+- **client:** show the pull request a session's push updates and the branch a poller session's VM pushes ([b7a7e383](https://github.com/unshoppable/hunt/commit/b7a7e383))
+
 ## 0.173.1 (2026-11-30)
 
 ### 🩹 Fixes

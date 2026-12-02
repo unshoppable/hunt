@@ -1,3 +1,9 @@
+## 0.175.1 (2026-12-02)
+
+### 🩹 Fixes
+
+- **client:** start a worktree's file watch without holding the lock of all watches ([077395f8](https://github.com/unshoppable/hunt/commit/077395f8))
+
 ## 0.175.0 (2026-12-02)
 
 ### 🚀 Features

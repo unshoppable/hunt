@@ -1,12 +1,12 @@
 import type { SelectionContext } from "../editor/selection-context.types";
-import type { PullRequestState } from "./pull-requests.types";
+import type { PullRequest, PullRequestState } from "./pull-requests.types";
 import type { SessionView } from "./session.types";
 import { IssueReference } from "../../../../libs/domain/src/session/issue-reference.value-object.ts";
 import { baseName } from "../common/path/path.utils";
 import { issueLabel, remoteOriginTitle, repositoryLabel } from "./remote/remote-origin.utils";
 
 /**
- * The pull request or issue a session works on, shown as `#123` with its own icon on the sidebar's repository line.
+ * A pull request or issue a session works on, shown as `#123` with its own icon on the sidebar line below the push target.
  * The tone follows GitHub: an issue is amber, an open pull request green, a draft grey, a merged one purple, a closed
  * one red; `neutral` while the pull request's state is not known yet.
  */
@@ -27,6 +27,19 @@ export function sessionReference(session: SessionView, pullRequestState: PullReq
   const issue = issueLabel(session);
   if (issue) return { kind: "issue", label: issue, title: remoteOriginTitle(session) ?? "", tone: "amber" };
   return null;
+}
+
+/**
+ * The open pull request among `openPullRequests` of the session's repository that merges the session's push target, so
+ * a push of the session updates it; null when there is none or the session reviews a pull request, which
+ * `sessionReference` names.
+ */
+export function pushTargetReference(session: SessionView, openPullRequests: PullRequest[]): SessionReference | null {
+  if (session.pullRequest || !session.pushTarget) return null;
+  const pullRequest = openPullRequests.find((candidate) => candidate.headRefName === session.pushTarget && candidate.baseRefName !== session.pushTarget);
+  if (!pullRequest) return null;
+  const state = describePullRequestState({ state: "OPEN", isDraft: pullRequest.isDraft });
+  return { kind: "pullRequest", label: `#${pullRequest.number}`, title: `A push updates pull request ${pullRequest.url} (${state.label})`, tone: state.tone };
 }
 
 /** The word and tone of a pull request's state, as GitHub shows it. */

@@ -825,10 +825,11 @@ async fn ensure_guardrail_skill(app: &AppHandle, record: &SessionRecord) -> Resu
 
 /// The branch on `origin` a push of the session `record`, which runs on the VM `remote` when any, lands on: the one its
 /// local branch tracks, else a branch of its own name, as a plain `git push` in the worktree does (`git::configure_push`).
-/// A poller session's VM pushes its branch under its own name.
+/// A poller session's VM pushes the branch its pipeline works on under that branch's name (`RemoteTarget::branch`),
+/// which the local branch need not share; the local branch's name stands in until the VM names one.
 async fn push_target(record: &SessionRecord, remote: Option<&RemoteTarget>) -> String {
-    if remote.is_some_and(|target| target.origin.keeps_vm_tokens()) {
-        return record.branch.clone();
+    if let Some(target) = remote.filter(|target| target.origin.keeps_vm_tokens()) {
+        return if target.branch.is_empty() { record.branch.clone() } else { target.branch.clone() };
     }
     crate::git::origin_upstream(&record.worktree_path, &record.branch).await.unwrap_or_else(|| record.branch.clone())
 }

@@ -93,7 +93,7 @@ pub async fn delete_remote_secret(settings: VmSettings, name: String) -> Result<
 /// each becomes a remote session of this Mac in the local checkout of its repository, found among `repo_paths` and the
 /// repositories of the stored sessions, or without one when none matches. With or without `ids`, adopted sessions still
 /// without a checkout get another chance to find one, and the remote sessions this Mac already has take the agent state
-/// the listing reports for them and have the relays on their running VMs watched (`relay_watch`). VMs this Mac deletes
+/// the listing reports for them (a poller session also the branch its VM pushes) and have the relays on their running VMs watched (`relay_watch`). VMs this Mac deletes
 /// or deleted are left out. Returns the IDs of the new sessions.
 #[tauri::command]
 pub async fn adopt_session_vms(app: AppHandle, settings: VmSettings, repo_paths: Vec<String>, ids: Vec<Uuid>) -> Result<Vec<Uuid>, String> {
@@ -115,6 +115,15 @@ pub async fn adopt_session_vms(app: AppHandle, settings: VmSettings, repo_paths:
             }
         })?;
     }
+    // The plan step of a poller session creates the branch its VM pushes; the stored session names it from then on.
+    let branch_updates = remote::adoption::branch_updates(&listed_vms, &remote_targets);
+    for (id, branch) in branch_updates.iter().cloned() {
+        store::update_session(&app, id, |stored| {
+            if let Some(target) = stored.remote.as_mut() {
+                target.branch = branch;
+            }
+        })?;
+    }
     // A VM the gateway moved to another zone keeps its name; the stored session follows it there.
     let vm_updates = remote::adoption::vm_updates(&listed_vms, &remote_targets);
     for (id, vm) in vm_updates.iter().cloned() {
@@ -129,7 +138,7 @@ pub async fn adopt_session_vms(app: AppHandle, settings: VmSettings, repo_paths:
         relay_watch::end_turn(&app, id)?;
     }
     relay_watch::reconcile(&app, remote::adoption::running_session_vms(&listed_vms, &remote_targets));
-    let mut has_changed = !agent_updates.is_empty() || !vm_updates.is_empty();
+    let mut has_changed = !agent_updates.is_empty() || !branch_updates.is_empty() || !vm_updates.is_empty();
     let adoptable: Vec<_> = remote::adoption::sessions_to_adopt(&listed, &hello.project, &known)
         .into_iter()
         .filter(|session| ids.contains(&session.id))

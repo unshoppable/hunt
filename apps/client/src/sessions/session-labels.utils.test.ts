@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { PullRequest } from "./pull-requests.types";
 import type { SessionView } from "./session.types";
-import { cycleSessionId, describeSubChatSource, filterSessionRows, groupSessions, issueFromPrompt, latestTopLevelSession, sessionMarks, sessionReference, sidebarTitle, titleFromPrompt } from "./session-labels.utils";
+import { cycleSessionId, describeSubChatSource, filterSessionRows, groupSessions, issueFromPrompt, latestTopLevelSession, pushTargetReference, sessionMarks, sessionReference, sidebarTitle, titleFromPrompt } from "./session-labels.utils";
 
 function session(id: string, title: string, branch: string, parentId: string | null = null, path?: string): SessionView {
   return {
@@ -61,6 +62,24 @@ describe("sessionReference", () => {
     expect(sessionReference(review, { state: "OPEN", isDraft: true })).toMatchObject({ tone: "grey" });
     expect(sessionReference(review, { state: "MERGED", isDraft: false })).toMatchObject({ tone: "purple" });
     expect(sessionReference(review, { state: "CLOSED", isDraft: false })).toMatchObject({ tone: "red" });
+  });
+});
+
+describe("pushTargetReference", () => {
+  const pullRequest = (number: number, headRefName: string, isDraft = false) => ({ number, headRefName, baseRefName: "main", isDraft, url: `https://github.com/o/r/pull/${number}` }) as PullRequest;
+  const open = [pullRequest(7, "feat/other"), pullRequest(8, "feat/target")];
+
+  it("names the open pull request that merges the session's push target", () => {
+    const pushing = { ...session("p", "Work", "feat/x"), pushTarget: "feat/target" };
+    expect(pushTargetReference(pushing, open)).toEqual({ kind: "pullRequest", label: "#8", title: "A push updates pull request https://github.com/o/r/pull/8 (open)", tone: "green" });
+    expect(pushTargetReference(pushing, [pullRequest(8, "feat/target", true)])).toMatchObject({ tone: "grey" });
+  });
+
+  it("names none without a push target, without a pull request of it, or for a session that reviews one", () => {
+    expect(pushTargetReference({ ...session("p", "Work", "feat/x"), pushTarget: null }, open)).toBeNull();
+    expect(pushTargetReference({ ...session("p", "Work", "feat/x"), pushTarget: "main" }, open)).toBeNull();
+    const review = { ...session("r", "Review", "feat/x"), pushTarget: "feat/target", pullRequest: { number: 8, url: "https://github.com/o/r/pull/8" } };
+    expect(pushTargetReference(review, open)).toBeNull();
   });
 });
 

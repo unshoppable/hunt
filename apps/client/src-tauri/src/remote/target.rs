@@ -20,7 +20,8 @@ pub struct RemoteTarget {
     pub repo: String,
     /// The branch the local worktree has checked out and the VM's commit it points to: the one of the handoff, or the
     /// last one Hunt made on the VM (`commit.rs`); the retrieval moves that branch from this commit to the one the agent
-    /// left on the VM.
+    /// left on the VM. For a poller session the branch its VM works on and pushes, as the gateway lists it
+    /// (`adoption::branch_updates`); the local branch may have another name.
     pub branch: String,
     pub handoff_head: String,
     pub handed_off_at: chrono::DateTime<chrono::Utc>,

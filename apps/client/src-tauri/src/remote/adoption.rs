@@ -102,6 +102,23 @@ pub fn agent_updates(listed: &[AdoptableSession], remote: &HashMap<Uuid, &Remote
         .collect()
 }
 
+/// The branches to record anew: `(id, branch)` of every poller session of `listed` that `remote` holds on a VM of the
+/// listed VM's name and whose recorded branch differs from the one the listing names, in the order listed. The poller's
+/// plan step creates the branch its VM pushes, so a session adopted before that still records the branch it started
+/// on. Any other session's branch is the one Hunt itself checked out, which the listing does not overrule.
+pub fn branch_updates(listed: &[AdoptableSession], remote: &HashMap<Uuid, &RemoteTarget>) -> Vec<(Uuid, String)> {
+    listed
+        .iter()
+        .filter(|session| !session.branch.is_empty())
+        .filter(|session| {
+            remote.get(&session.id).is_some_and(|target| {
+                target.origin.keeps_vm_tokens() && target.vm.instance == session.vm.instance && target.branch != session.branch
+            })
+        })
+        .map(|session| (session.id, session.branch.clone()))
+        .collect()
+}
+
 /// The VMs to record anew: `(id, vm)` of every session of `listed` that `remote` holds on a VM of the listed VM's name
 /// in another zone or project, since the gateway moved it there, in the order listed.
 pub fn vm_updates(listed: &[AdoptableSession], remote: &HashMap<Uuid, &RemoteTarget>) -> Vec<(Uuid, VmRef)> {
@@ -264,6 +281,37 @@ mod tests {
         assert_eq!((adopted[1].status.as_str(), adopted[1].owner.as_str()), ("RUNNING", "jane"));
         assert_eq!(adopted[1].created_at, None);
         assert_eq!(adopted[1].agent, "");
+    }
+
+    #[test]
+    fn branch_updates_names_the_poller_sessions_whose_vm_pushes_another_branch_than_recorded() {
+        let listed = list_session_vms(&[swf_session()], "acme-hunt");
+        let id = Uuid::parse_str(ID).unwrap();
+        let target = |branch: &str, origin: RemoteOrigin, instance: &str| RemoteTarget {
+            vm: VmRef { project: "acme-hunt".into(), zone: ZONE.into(), instance: instance.into() },
+            worktree_path: PathBuf::new(),
+            repo: "acme/app".into(),
+            branch: branch.into(),
+            handoff_head: String::new(),
+            handed_off_at: chrono::Utc::now(),
+            local_mode: None,
+            last_active_at: None,
+            cleanup_asked_at: None,
+            preview_domain: None,
+            origin,
+            issue: Some(123),
+            agent: String::new(),
+            push_target_pending: false,
+            relay_activity: None,
+        };
+        let updates = |target: &RemoteTarget| branch_updates(&listed, &HashMap::from([(id, target)]));
+
+        assert_eq!(updates(&target("main", RemoteOrigin::Swf, "vm-hunt-s-ab12cd34")), vec![(id, "fix/general/123-fix-login".to_string())]);
+        assert!(updates(&target("fix/general/123-fix-login", RemoteOrigin::Swf, "vm-hunt-s-ab12cd34")).is_empty());
+        assert!(updates(&target("main", RemoteOrigin::Desktop, "vm-hunt-s-ab12cd34")).is_empty());
+        assert!(updates(&target("main", RemoteOrigin::Swf, "vm-hunt-medc")).is_empty());
+        let unnamed = list_session_vms(&[SessionSummary { branch: " ".into(), ..swf_session() }], "acme-hunt");
+        assert!(branch_updates(&unnamed, &HashMap::from([(id, &target("main", RemoteOrigin::Swf, "vm-hunt-s-ab12cd34"))])).is_empty());
     }
 
     #[test]

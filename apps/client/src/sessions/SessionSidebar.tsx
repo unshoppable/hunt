@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { commands } from "../ipc/commands";
+import type { PullRequest } from "./pull-requests.types";
 import type { SessionEnding, SessionView } from "./session.types";
 import { checkForUpdate } from "../ipc/updater.utils";
 import { useHuntStore } from "./hunt.store";
@@ -7,7 +8,7 @@ import { configuredVmSettings, useSettingsStore } from "../settings/settings.sto
 import { accountOptions, LOCAL_LOGIN, useAccountsStore } from "../accounts/accounts.store";
 import { openSettingsWindow } from "../settings/settings-window.utils";
 import { useFileIconUrl, useFolderIconUrl } from "../ui/file-icons/file-icons.hook";
-import { cycleSessionId, filterSessionRows, groupSessions, sessionMarks, sessionReference, sessionSubtitle, sidebarTitle, type ReferenceTone } from "./session-labels.utils";
+import { cycleSessionId, filterSessionRows, groupSessions, pushTargetReference, sessionMarks, sessionReference, sessionSubtitle, sidebarTitle, type ReferenceTone } from "./session-labels.utils";
 import { SessionMark } from "./SessionMark";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { StaleRemoteDialog } from "./remote/StaleRemoteDialog";
@@ -67,6 +68,17 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [pullRequestSources, refreshPullRequestStates]);
+  const openPullRequests = useHuntStore((state) => state.openPullRequests);
+  const refreshOpenPullRequests = useHuntStore((state) => state.refreshOpenPullRequests);
+  // Likewise the badge of the open pull request a session's push updates: fetched when a session's repository or push target changes.
+  const pushTargetSources = sessions.filter((session) => !session.parentId && !session.pullRequest && session.pushTarget).map((session) => `${session.repoPath}:${session.pushTarget}`).join(",");
+  useEffect(() => {
+    if (!pushTargetSources) return;
+    const refresh = () => void refreshOpenPullRequests();
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [pushTargetSources, refreshOpenPullRequests]);
   const listRef = useRef<HTMLUListElement>(null);
   // A new session joins the end of the list, so the row of a newly active session is scrolled into view.
   useEffect(() => {
@@ -250,7 +262,7 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
           const isBusy = chats[session.id]?.isBusy ?? false;
           // A session the backend still creates has no worktree or agent yet: nothing can be started in or done to it.
           const isCreating = creatingIds.includes(session.id);
-          const reference = sessionReference(session, pullRequestStates[session.id] ?? null);
+          const references = [sessionReference(session, pullRequestStates[session.id] ?? null), pushTargetReference(session, openPullRequests[session.repoPath] ?? EMPTY_PULL_REQUESTS)].filter((reference) => reference !== null);
           const step = session.mode === "swf" && session.remote ? sessionStepLabel(session.remote.agent, pipelineAgentOf(pipelines[session.id])) : null;
           // The repository heads its group of sessions: a heading before the first row of every repository.
           const startsGroup = !isSubChat && (index === 0 || rows[index - 1].repository !== repository);
@@ -341,12 +353,16 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
                       <span className="truncate" title="Branch on origin a push of the session lands on">
                         {session.pushTarget}
                       </span>
-                      {reference ? (
-                        <span className={`ml-auto flex shrink-0 items-center gap-1 pl-2 ${REFERENCE_TONE[reference.tone]}`} title={reference.title || undefined}>
+                    </span>
+                  ) : null}
+                  {!isSubChat && references.length > 0 ? (
+                    <span className="mt-0.5 flex w-full min-w-0 items-center gap-2 pl-[26px] text-[0.9375em]">
+                      {references.map((reference) => (
+                        <span key={reference.kind} className={`flex items-center gap-1 ${REFERENCE_TONE[reference.tone]}`} title={reference.title || undefined}>
                           {reference.kind === "pullRequest" ? <PullRequestIcon className="size-4" /> : <TicketIcon className="size-4" />}
                           {reference.label}
                         </span>
-                      ) : null}
+                      ))}
                     </span>
                   ) : null}
                   {!isCreating && isBusy ? (
@@ -474,7 +490,10 @@ function AccountSwitcher() {
   );
 }
 
-/** Text colour of the pull request or issue badge on the push-target line, by `SessionReference.tone`. */
+/** Stands in for a repository whose open pull requests are not fetched yet. */
+const EMPTY_PULL_REQUESTS: PullRequest[] = [];
+
+/** Text colour of the pull request or issue badge on the line below the push target, by `SessionReference.tone`. */
 const REFERENCE_TONE: Record<ReferenceTone, string> = {
   amber: "text-amber-300",
   green: "text-emerald-300",

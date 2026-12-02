@@ -56,7 +56,7 @@ export type SessionView = {
   mode: SessionMode;
   /**
    * The branch on `origin` a push of the session lands on: the one its branch tracks, else a branch of its own name, as a
-   * plain `git push` in the worktree does; a poller session's own branch. `null` without a local worktree.
+   * plain `git push` in the worktree does; for a poller session the branch its VM pushes. `null` without a local worktree.
    */
   pushTarget: string | null;
   /**

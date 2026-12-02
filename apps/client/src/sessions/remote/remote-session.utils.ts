@@ -6,6 +6,7 @@ import type { SessionChat } from "../../chat/chat.store-slice";
 
 /** What the chat shows while a step of a handoff, a retrieval or a connect to the VM runs. */
 export const REMOTE_STEP_LABELS: Record<RemoteStep, string> = {
+  creatingWorktree: "Moving the session into a worktree of its own…",
   startingVm: "Starting the stopped VM…",
   resumingVm: "Waking the suspended VM…",
   movingVm: "The VM's zone has no capacity; moving it with a copy of its disk to another zone, this takes 3 to 4 minutes…",
@@ -30,6 +31,7 @@ export type RemoteOperation = "handOff" | "retrieve" | "connect";
  */
 const REMOTE_PLANS: Record<RemoteOperation, RemoteStep[][]> = {
   handOff: [
+    ["creatingWorktree"],
     ["connecting"],
     ["creatingVm", "startingVm", "resumingVm", "movingVm"],
     ["waitingForVm"],
@@ -92,18 +94,30 @@ export function remoteOf(session: SessionView, sessions: SessionView[]): RemoteT
 export type HandOffContext = { hasUnsavedEdits: boolean; hasClaudeAccount: boolean; hasBusySubChat: boolean };
 
 /**
- * Why `session` cannot be handed off to the VM right now, or `null` when it can. Only a top-level session in a worktree
- * of its own moves, with a Claude account selected (the local login stays on this Mac), no unsaved edits in its editor
+ * Why `session` cannot be handed off to the VM right now, or `null` when it can. Only a top-level session moves (one in
+ * the repository's own checkout into a worktree of its own first, see `checkoutHandOffQuestion`), with a Claude account selected (the local login stays on this Mac), no unsaved edits in its editor
  * and no sub chat running a turn: moving the worktree stops their agents, which would cut a turn short. The session's own running turn does not block it: the handoff waits for its end (see `handOffSession`).
  */
 export function handOffBlocker(session: SessionView, context: HandOffContext): string | null {
   if (session.parentId) return "A sub session runs here in its session's worktree.";
-  if (session.workspace !== "worktree") return "Sessions in the repository's own checkout stay local.";
   if (session.pullRequest) return "Pull request reviews stay local.";
   if (!context.hasClaudeAccount) return "Pick a Claude account in the sidebar first; the local login cannot run on the VM.";
   if (context.hasUnsavedEdits) return "Save or discard the unsaved edits in the editor first.";
   if (context.hasBusySubChat) return "Wait until its sub chats finished their turns.";
   return null;
+}
+
+/**
+ * What Hunt asks before it hands off `session`, which works in the repository's own checkout: the handoff moves it into
+ * a worktree of its own for good. `null` for a session that has one.
+ */
+export function checkoutHandOffQuestion(session: SessionView): string | null {
+  if (session.workspace !== "checkout") return null;
+  return (
+    `"${session.title}" works in the checkout of its repository, which a VM cannot take over. ` +
+    "Hunt moves it into a worktree of its own on a new branch off the checkout's branch and hands that off. " +
+    "Uncommitted changes are copied into the worktree and stay in the checkout as well."
+  );
 }
 
 /**

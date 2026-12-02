@@ -1145,6 +1145,12 @@ impl LspRegistry {
     }
 }
 
+/// Forgets the worktree remembered for session `id`, which moved to another one; its next request reads it again. The
+/// servers of the worktree it left keep running for the sessions still working there.
+pub fn forget_session(registry: &LspRegistry, id: Uuid) {
+    registry.worktrees.lock().unwrap().remove(&id);
+}
+
 /// Kills the servers of `worktree` (if any) and waits until their processes are gone; the next request starts fresh
 /// ones, also after servers that crashed too often.
 pub async fn stop_for_worktree(registry: &LspRegistry, worktree: &Path) {

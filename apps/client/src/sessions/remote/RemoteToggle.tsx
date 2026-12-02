@@ -8,9 +8,10 @@ import { useHuntStore } from "../hunt.store";
 import { SECONDARY_BUTTON_MD } from "../../ui/buttons.constants";
 import { CloudIcon } from "../../ui/Icons";
 import { useHoverAnchor } from "../../ui/hover-anchor.hook";
+import { confirmDestructive } from "../../ui/confirm.utils";
 import { confirmVmLoss } from "./confirm-vm-loss.utils";
 import { isAdopted } from "./remote-origin.utils";
-import { fileSyncLabel, handOffBlocker, hasBusySubChat, retrieveBlocker } from "./remote-session.utils";
+import { checkoutHandOffQuestion, fileSyncLabel, handOffBlocker, hasBusySubChat, retrieveBlocker } from "./remote-session.utils";
 import { VmHoverCard } from "./VmHoverCard";
 
 /** How long a file sync runs before the header says so; quicker ones would only flicker. */
@@ -19,7 +20,8 @@ const SYNC_LABEL_DELAY_MS = 800;
 /**
  * Chat header toggle of the session's place: a click hands a local session off to a VM of its own, created from the
  * settings, or brings a remote one back, which deletes its VM; an adopted session asks
- * first, since others may work on it. The tooltip explains the click or why it is blocked, in which case a click does
+ * first, since others may work on it, and so does a session in the repository's own checkout, which the handoff moves
+ * into a worktree of its own. The tooltip explains the click or why it is blocked, in which case a click does
  * nothing and the button is dimmed; for a remote session it is `VmHoverCard`, which also shows the VM's name, status,
  * zone and uptime. Next to it, a remote session shows the state of its file sync. Hidden while the
  * remote settings are incomplete and the session runs locally, and for a sub chat, whose agent runs on this Mac in its
@@ -64,6 +66,8 @@ export function RemoteToggle({ sessionId }: { sessionId: string }) {
   async function toggle() {
     if (!session) return;
     if (!isRemote) {
+      const question = checkoutHandOffQuestion(session);
+      if (question && !(await confirmDestructive(question, "Move and hand off"))) return;
       await handOffSession(sessionId);
       return;
     }

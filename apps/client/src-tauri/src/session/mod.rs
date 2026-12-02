@@ -6,6 +6,7 @@ pub mod diagram_agent;
 pub mod link;
 pub mod related;
 pub mod relay_watch;
+pub mod relocate;
 pub mod review;
 pub mod session_id;
 pub mod store;

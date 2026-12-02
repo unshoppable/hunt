@@ -759,6 +759,13 @@ release's `.hash` and, when they differ, packs the staged release, unpacks it on
 `hunt-ctl install` and `stage-session` refuse a folder without `.version`, which is what older Hunt apps push. A relay
 that runs keeps running and starts on the new release with its next start.
 
+A session in the repository's own checkout shares its branch and files with the user and with other sessions, so its
+handoff first moves it into a worktree of its own, after asking (`session/relocate.rs`): a new session branch at the
+checkout's commit, which pushes where the checkout's branch does, with a copy of the checkout's uncommitted work (all of
+it unstaged), of `.hunt/attachments` and `.hunt/diagrams`, and of the transcripts of the session and its sub chats, their
+paths moved to the worktree. The checkout keeps its branch, its uncommitted work and its transcripts. The session stays
+in that worktree, also when the handoff fails afterwards or the session comes back.
+
 A handoff (`hand_off_session`) stops the local agent and pushes the branch plus a snapshot commit of the uncommitted
 work (`refs/hunt/<id>/handoff`) into the session's repository on its VM, `/home/agent/<repository name>`, so the handoff
 needs no access to GitHub. The Git LFS objects of the checkout, the private files the services of the worktree's

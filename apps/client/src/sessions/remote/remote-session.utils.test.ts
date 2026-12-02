@@ -3,6 +3,7 @@ import type { SessionView } from "../session.types";
 import type { RemoteStep } from "./remote-session.types";
 import { createEmptyChat } from "../../chat/chat-reducer.utils";
 import {
+  checkoutHandOffQuestion,
   fileSyncLabel,
   formatElapsed,
   handOffBlocker,
@@ -53,13 +54,13 @@ function session(id: string, patch: Partial<SessionView> = {}): SessionView {
 const READY = { hasUnsavedEdits: false, hasClaudeAccount: true, hasBusySubChat: false };
 
 describe("handOffBlocker", () => {
-  it("lets an idle top-level session in its own worktree go, with its sub chats", () => {
+  it("lets an idle top-level session go, with its sub chats, whether it works in a worktree or in the checkout", () => {
     expect(handOffBlocker(session("top"), READY)).toBeNull();
+    expect(handOffBlocker(session("c", { workspace: "checkout" }), READY)).toBeNull();
   });
 
-  it("keeps sub sessions, checkout sessions and reviews local", () => {
+  it("keeps sub sessions and reviews local", () => {
     expect(handOffBlocker(session("sub", { parentId: "top" }), READY)).toMatch(/sub session runs here/);
-    expect(handOffBlocker(session("c", { workspace: "checkout" }), READY)).toMatch(/checkout/);
     expect(handOffBlocker(session("r", { pullRequest: { number: 1, url: "https://github.com/o/r/pull/1" } }), READY)).toMatch(/review/);
   });
 
@@ -140,11 +141,29 @@ describe("retrieveBlocker", () => {
   });
 });
 
+describe("checkoutHandOffQuestion", () => {
+  it("asks before a session in the checkout moves into a worktree", () => {
+    const question = checkoutHandOffQuestion(session("c", { workspace: "checkout" }));
+    expect(question).toMatch(/^"c" works in the checkout/);
+    expect(question).toMatch(/worktree of its own on a new branch/);
+    expect(question).toMatch(/stay in the checkout as well/);
+  });
+
+  it("asks nothing for a session that has a worktree", () => {
+    expect(checkoutHandOffQuestion(session("top"))).toBeNull();
+  });
+});
+
 describe("remotePosition", () => {
   it("counts the steps of a handoff that creates its VM", () => {
     expect(remotePosition("handOff", [])).toBeNull();
     expect(remotePosition("handOff", ["connecting"])).toEqual({ position: 1, total: 7 });
     expect(remotePosition("handOff", ["connecting", "creatingVm", "waitingForVm"])).toEqual({ position: 3, total: 7 });
+  });
+
+  it("counts the move into a worktree for a handoff out of the checkout", () => {
+    expect(remotePosition("handOff", ["creatingWorktree"])).toEqual({ position: 1, total: 8 });
+    expect(remotePosition("handOff", ["creatingWorktree", "connecting", "creatingVm"])).toEqual({ position: 3, total: 8 });
   });
 
   it("leaves out the steps an operation skipped", () => {

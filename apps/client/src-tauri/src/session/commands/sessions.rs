@@ -417,7 +417,7 @@ async fn delete_created_branch(record: &SessionRecord) {
 
 /// Deletes the edit log, the search texts and the documents (unsaved edits included) of `worktree` when no stored session
 /// works in it any more; a failure is only logged.
-fn forget_worktree_if_unused(app: &AppHandle, worktree: &Path) {
+pub(super) fn forget_worktree_if_unused(app: &AppHandle, worktree: &Path) {
     let result = store::load_sessions(app).and_then(|sessions| {
         if sessions.iter().any(|session| session.worktree_path == worktree) {
             return Ok(());

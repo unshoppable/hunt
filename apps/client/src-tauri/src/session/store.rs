@@ -442,6 +442,33 @@ impl Store {
         Ok(changed)
     }
 
+    /// Moves the top-level session `family` and its sub sessions, which share its worktree, out of the repository's
+    /// own checkout into the worktree `worktree` on the branch `branch` that Hunt created for it off `base_ref` at
+    /// `base_commit`; returns the record of `family`, `None` when the session no longer exists.
+    fn move_to_worktree(
+        &self,
+        family: Uuid,
+        worktree: &Path,
+        branch: &str,
+        base_ref: &str,
+        base_commit: &str,
+    ) -> Result<Option<SessionRecord>, String> {
+        let mut sessions = self.load()?;
+        for session in sessions.iter_mut().filter(|session| session.id == family || session.parent_id == Some(family)) {
+            session.workspace = Workspace::Worktree;
+            session.worktree_path = worktree.to_path_buf();
+            session.branch = branch.to_string();
+            session.base_ref = base_ref.to_string();
+            session.base_commit = base_commit.to_string();
+            session.keeps_branch = false;
+        }
+        let moved = sessions.iter().find(|session| session.id == family).cloned();
+        if moved.is_some() {
+            self.save(&sessions)?;
+        }
+        Ok(moved)
+    }
+
     fn remove(&self, id: Uuid) -> Result<(), String> {
         let sessions: Vec<SessionRecord> = self.load()?.into_iter().filter(|session| session.id != id).collect();
         self.save(&sessions)
@@ -497,6 +524,21 @@ pub fn update_session(app: &AppHandle, id: Uuid, update: impl FnOnce(&mut Sessio
 /// `HEAD` again.
 pub fn set_diff_base(app: &AppHandle, family: Uuid, diff_base: Option<&str>) -> Result<(), String> {
     Store::open(app)?.set_diff_base(family, diff_base).map(|_| ())
+}
+
+/// Moves the top-level session `family` and its sub sessions out of the repository's own checkout into the worktree
+/// `worktree` on its new `branch` off `base_ref` at `base_commit`; returns the stored record of `family`.
+pub fn move_to_worktree(
+    app: &AppHandle,
+    family: Uuid,
+    worktree: &Path,
+    branch: &str,
+    base_ref: &str,
+    base_commit: &str,
+) -> Result<SessionRecord, String> {
+    Store::open(app)?
+        .move_to_worktree(family, worktree, branch, base_ref, base_commit)?
+        .ok_or_else(|| format!("failed to move session {family} into a worktree: it was closed meanwhile"))
 }
 
 /// Notes that the user took up or declined the guardrail `summary` the agent of `id` suggested; a summary already
@@ -593,6 +635,39 @@ mod tests {
         let store = store_in(&dir);
         assert!(store.load().unwrap().is_empty());
         assert!(store.find(Uuid::new_v4()).is_err());
+    }
+
+    #[test]
+    fn a_move_to_a_worktree_takes_the_session_and_its_sub_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(&dir);
+        let in_checkout = |title: &str| {
+            let mut session = record(title);
+            session.workspace = Workspace::Checkout;
+            session.worktree_path = "/repo".into();
+            session.branch = "main".into();
+            session.keeps_branch = true;
+            session
+        };
+        let (session, other) = (in_checkout("session"), in_checkout("other"));
+        let sub = SessionRecord::sub_session(Uuid::new_v4(), "sub".into(), &session, None);
+        for stored in [&session, &sub, &other] {
+            store.upsert(stored.clone()).unwrap();
+        }
+
+        let moved = store.move_to_worktree(session.id, Path::new("/worktrees/x"), "feat/general/main-1", "main", "def").unwrap().unwrap();
+        assert_eq!(moved.id, session.id);
+        for id in [session.id, sub.id] {
+            let stored = store.find(id).unwrap();
+            assert_eq!(stored.workspace, Workspace::Worktree);
+            assert_eq!(stored.worktree_path, Path::new("/worktrees/x"));
+            assert_eq!((stored.branch.as_str(), stored.base_ref.as_str(), stored.base_commit.as_str()), ("feat/general/main-1", "main", "def"));
+            assert!(!stored.keeps_branch);
+        }
+        let untouched = store.find(other.id).unwrap();
+        assert_eq!(untouched.workspace, Workspace::Checkout);
+        assert_eq!(untouched.worktree_path, Path::new("/repo"));
+        assert!(store.move_to_worktree(Uuid::new_v4(), Path::new("/worktrees/y"), "b", "main", "def").unwrap().is_none());
     }
 
     #[test]

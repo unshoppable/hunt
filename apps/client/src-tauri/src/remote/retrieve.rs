@@ -414,10 +414,10 @@ async fn local_branch_name(repo: &Path, candidates: &[Option<&str>]) -> Result<S
     Err("failed to pick the local branch of the session: it has no valid branch name".into())
 }
 
-/// Creates the worktree `worktree` of `repo` on the new branch `branch` at the commit the agent left on the VM (the
-/// parent of the retrieval snapshot), with the snapshot's uncommitted work applied and the private files its hunt.json
-/// names copied from the checkout `repo`; removes it again on failure.
-async fn create_worktree_from_snapshot(repo: &Path, worktree: &Path, branch: &str, retrieve_ref: &str) -> Result<(), String> {
+/// Creates the worktree `worktree` of `repo` on the new branch `branch` at the parent of the snapshot `retrieve_ref` (a
+/// retrieval's: the commit the agent left on the VM), with the snapshot's uncommitted work applied and the private files
+/// its hunt.json names copied from the checkout `repo`; removes it again on failure.
+pub(crate) async fn create_worktree_from_snapshot(repo: &Path, worktree: &Path, branch: &str, retrieve_ref: &str) -> Result<(), String> {
     git::worktree_add(repo, branch, worktree, &format!("{retrieve_ref}^")).await?;
     let applied = async {
         apply_tree_change(worktree, "HEAD", retrieve_ref).await?;
@@ -432,13 +432,14 @@ async fn create_worktree_from_snapshot(repo: &Path, worktree: &Path, branch: &st
     Ok(())
 }
 
-/// Removes the worktree and branch a failed retrieval of an adopted session created; failures are only logged.
-async fn remove_worktree(repo: &Path, worktree: &Path, branch: &str) {
+/// Removes the worktree and branch that `create_worktree_from_snapshot` created, after a failure; failures are only
+/// logged.
+pub(crate) async fn remove_worktree(repo: &Path, worktree: &Path, branch: &str) {
     if let Err(error) = git::worktree_remove(repo, worktree).await {
-        eprintln!("removing the worktree {} after a failed retrieval failed: {error}", worktree.display());
+        eprintln!("removing the worktree {} again failed: {error}", worktree.display());
     }
     if let Err(error) = git::delete_branch(repo, branch).await {
-        eprintln!("deleting the branch {branch} after a failed retrieval failed: {error}");
+        eprintln!("deleting the branch {branch} again failed: {error}");
     }
 }
 

@@ -13,6 +13,8 @@ use super::ssh;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteStep {
+    /// A handoff moves a session of the repository's own checkout into a worktree of its own first.
+    CreatingWorktree,
     /// The gateway boots the stopped VM.
     StartingVm,
     /// The gateway wakes the suspended VM.

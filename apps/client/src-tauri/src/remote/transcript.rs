@@ -1,6 +1,7 @@
 //! Claude Code transcripts on the move: a session's conversation lives in `~/.claude/projects/<slug of its working
 //! directory>/<session id>.jsonl` plus a folder of the same name (subagent transcripts, tool results). Its text names
-//! the working directory and that project folder, so both are rewritten when the session changes machines.
+//! the working directory and that project folder, so both are rewritten when the session changes machines or moves
+//! into another worktree.
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,15 @@ impl Replacements {
     }
 }
 
+/// The replacements that move the text of the transcript `acp_session_id` from a session working in `from` to one
+/// working in `to`, both on this Mac: the working directory and the transcript's own folder below the project folder.
+/// The project folder of `from` keeps its name everywhere else, since the repository's memory stays in it. They are for
+/// `rewrite_paths`: `from` is a folder the user named, and a sibling may start with its name.
+pub fn local_move(from: &Path, to: &Path, claude_dir: &Path, acp_session_id: &str) -> Vec<(String, String)> {
+    let folder = |worktree: &Path| local_project(worktree, claude_dir).join(acp_session_id).display().to_string();
+    vec![(from.display().to_string(), to.display().to_string()), (folder(from), folder(to))]
+}
+
 /// `text` with every `from` of `replacements` replaced by its `to`, the longest `from` first so that a path is never
 /// rewritten through a shorter one it contains.
 pub fn rewrite(text: &str, replacements: &[(String, String)]) -> String {
@@ -50,6 +60,32 @@ pub fn rewrite(text: &str, replacements: &[(String, String)]) -> String {
     for (from, to) in ordered {
         result = result.replace(from.as_str(), to);
     }
+    result
+}
+
+/// `text` rewritten like `rewrite`, but only where a `from` ends as a path does: one followed by a letter, a digit, `-`
+/// or `_` is the start of another name (`/code/app` in `/code/app-docs`) and stays.
+pub fn rewrite_paths(text: &str, replacements: &[(String, String)]) -> String {
+    let mut ordered: Vec<&(String, String)> = replacements.iter().filter(|(from, _)| !from.is_empty()).collect();
+    ordered.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+    let mut result = text.to_string();
+    for (from, to) in ordered {
+        result = replace_whole_paths(&result, from, to);
+    }
+    result
+}
+
+fn replace_whole_paths(text: &str, from: &str, to: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find(from) {
+        let after = &rest[index + from.len()..];
+        let continues = after.chars().next().is_some_and(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_');
+        result.push_str(&rest[..index]);
+        result.push_str(if continues { from } else { to });
+        rest = after;
+    }
+    result.push_str(rest);
     result
 }
 
@@ -67,6 +103,11 @@ pub fn ensure_session_id(acp_session_id: &str) -> Result<(), String> {
 /// `replacements`; other files are copied as they are. Existing files in `to_dir` are overwritten. Symlinks and special
 /// files stay behind: the files may come from the VM, and a link there could point anywhere on this machine.
 pub fn copy_rewritten(from_dir: &Path, to_dir: &Path, replacements: &[(String, String)]) -> Result<(), String> {
+    copy_rewritten_with(from_dir, to_dir, &|text| rewrite(text, replacements))
+}
+
+/// `copy_rewritten` with the text of UTF-8 files rewritten by `rewrite_text`.
+fn copy_rewritten_with(from_dir: &Path, to_dir: &Path, rewrite_text: &dyn Fn(&str) -> String) -> Result<(), String> {
     std::fs::create_dir_all(to_dir).map_err(|error| format!("failed to create {}: {error}", to_dir.display()))?;
     let entries = std::fs::read_dir(from_dir).map_err(|error| format!("failed to read {}: {error}", from_dir.display()))?;
     for entry in entries {
@@ -75,7 +116,7 @@ pub fn copy_rewritten(from_dir: &Path, to_dir: &Path, replacements: &[(String, S
         let source = entry.path();
         let target = to_dir.join(entry.file_name());
         if file_type.is_dir() {
-            copy_rewritten(&source, &target, replacements)?;
+            copy_rewritten_with(&source, &target, rewrite_text)?;
             continue;
         }
         if !file_type.is_file() {
@@ -83,7 +124,7 @@ pub fn copy_rewritten(from_dir: &Path, to_dir: &Path, replacements: &[(String, S
         }
         let bytes = std::fs::read(&source).map_err(|error| format!("failed to read {}: {error}", source.display()))?;
         let content = match String::from_utf8(bytes) {
-            Ok(text) => rewrite(&text, replacements).into_bytes(),
+            Ok(text) => rewrite_text(&text).into_bytes(),
             Err(error) => error.into_bytes(),
         };
         std::fs::write(&target, content).map_err(|error| format!("failed to write {}: {error}", target.display()))?;
@@ -94,6 +135,11 @@ pub fn copy_rewritten(from_dir: &Path, to_dir: &Path, replacements: &[(String, S
 /// Copies the transcript of `acp_session_id` (its `.jsonl` and the folder of the same name, when present) from the
 /// project folder `from_dir` into `to_dir`, rewriting paths with `replacements`. Returns whether a transcript existed.
 pub fn copy_session(from_dir: &Path, to_dir: &Path, acp_session_id: &str, replacements: &[(String, String)]) -> Result<bool, String> {
+    copy_session_with(from_dir, to_dir, acp_session_id, &|text| rewrite(text, replacements))
+}
+
+/// `copy_session` with the text of the transcript rewritten by `rewrite_text`.
+pub fn copy_session_with(from_dir: &Path, to_dir: &Path, acp_session_id: &str, rewrite_text: &dyn Fn(&str) -> String) -> Result<bool, String> {
     ensure_session_id(acp_session_id)?;
     let transcript = from_dir.join(format!("{acp_session_id}.jsonl"));
     if !std::fs::symlink_metadata(&transcript).is_ok_and(|metadata| metadata.is_file()) {
@@ -102,10 +148,10 @@ pub fn copy_session(from_dir: &Path, to_dir: &Path, acp_session_id: &str, replac
     std::fs::create_dir_all(to_dir).map_err(|error| format!("failed to create {}: {error}", to_dir.display()))?;
     let text = std::fs::read_to_string(&transcript).map_err(|error| format!("failed to read {}: {error}", transcript.display()))?;
     let target = to_dir.join(format!("{acp_session_id}.jsonl"));
-    std::fs::write(&target, rewrite(&text, replacements)).map_err(|error| format!("failed to write {}: {error}", target.display()))?;
+    std::fs::write(&target, rewrite_text(&text)).map_err(|error| format!("failed to write {}: {error}", target.display()))?;
     let folder = from_dir.join(acp_session_id);
     if std::fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
-        copy_rewritten(&folder, &to_dir.join(acp_session_id), replacements)?;
+        copy_rewritten_with(&folder, &to_dir.join(acp_session_id), rewrite_text)?;
     }
     Ok(true)
 }
@@ -148,6 +194,26 @@ mod tests {
         assert_eq!(rewrite("cd /Users/jane/wt/sub && ls /Users/jane/wt/a", &replacements), "cd /elsewhere && ls /srv/worktrees/x/a");
         let back = vec![("/srv/worktrees/x".to_string(), "/Users/jane/wt".to_string())];
         assert_eq!(rewrite("edit .github/workflows/ci.yml in /srv/worktrees/x", &back), "edit .github/workflows/ci.yml in /Users/jane/wt");
+    }
+
+    #[test]
+    fn rewrite_paths_leaves_a_folder_whose_name_only_starts_with_the_path() {
+        let replacements = vec![("/code/app".to_string(), "/worktrees/x".to_string())];
+        let text = "{\"cwd\":\"/code/app\"} ls /code/app/src /code/app-docs /code/app_old /code/app2, done in /code/app.";
+        assert_eq!(
+            rewrite_paths(text, &replacements),
+            "{\"cwd\":\"/worktrees/x\"} ls /worktrees/x/src /code/app-docs /code/app_old /code/app2, done in /worktrees/x."
+        );
+    }
+
+    #[test]
+    fn a_local_move_renames_the_working_directory_and_the_transcripts_folder_but_not_the_memory() {
+        let replacements = local_move(Path::new("/code/app"), Path::new("/worktrees/x"), Path::new("/Users/jane/.claude"), "abc");
+        let text = "cwd /code/app, results /Users/jane/.claude/projects/-code-app/abc/tool-results/1.txt, memory /Users/jane/.claude/projects/-code-app/memory/MEMORY.md";
+        assert_eq!(
+            rewrite_paths(text, &replacements),
+            "cwd /worktrees/x, results /Users/jane/.claude/projects/-worktrees-x/abc/tool-results/1.txt, memory /Users/jane/.claude/projects/-code-app/memory/MEMORY.md"
+        );
     }
 
     #[test]

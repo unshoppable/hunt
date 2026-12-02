@@ -232,7 +232,7 @@ async fn bring_up(request: &VmRequest<'_>, repo: &str, branch: &str, progress: P
 }
 
 /// The branch checked out in `worktree`, which the handoff moves; refuses a detached HEAD.
-async fn movable_branch(worktree: &Path) -> Result<String, String> {
+pub(crate) async fn movable_branch(worktree: &Path) -> Result<String, String> {
     let branch = git::current_branch(worktree).await?;
     if branch == "HEAD" {
         return Err("failed to hand off the session: its worktree has no branch checked out".into());
@@ -242,7 +242,7 @@ async fn movable_branch(worktree: &Path) -> Result<String, String> {
 
 /// Refuses worktrees whose state a snapshot cannot carry: an unfinished merge, rebase, cherry-pick or revert,
 /// unresolved conflicts, or submodules.
-async fn ensure_movable(worktree: &Path) -> Result<(), String> {
+pub(crate) async fn ensure_movable(worktree: &Path) -> Result<(), String> {
     for (reference, operation) in [("MERGE_HEAD", "merge"), ("REBASE_HEAD", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
         if git::run_git(worktree, &["rev-parse", "-q", "--verify", reference]).await.is_ok() {
             return Err(format!("failed to hand off the session: finish or abort the {operation} in its worktree first"));

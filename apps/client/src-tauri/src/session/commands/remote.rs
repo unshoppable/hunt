@@ -5,9 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+use super::sessions::forget_worktree_if_unused;
 use super::{
     activate, activate_remote, finish_progress, finish_retrieval, gateway_api, gateway_vm, live_session, local_session, local_start,
     memory_base_path, progress_reporter, remote_claude_token, remote_worktree, shown_config_values, stop_agent_and_wait, SessionView, VmEnd,
@@ -16,14 +17,19 @@ use super::{
 use crate::agent::acp::{system_prompt_append, AgentTransport, PermissionRegistry, SessionRegistry};
 use crate::agent::app_pages;
 use crate::agent::claude_config::claude_dir;
+use crate::checks::CheckRegistry;
 use crate::github::github_token;
 use crate::graph::WatcherRegistry;
+use crate::ide::documents::DocumentRegistry;
+use crate::ide::lsp::{self, LspRegistry};
 use crate::remote::api::{validate_remote_secret_name, validate_remote_secret_value, GatewayApi, RemoteSecretSummary, VmInfo};
 use crate::remote::preview::PreviewStatus;
 use crate::remote::ssh::{ssh_dir, Ssh};
-use crate::remote::{self, RemoteTarget, VmSettings};
+use crate::remote::{self, RemoteStep, RemoteTarget, Reporter, VmSettings};
+use crate::session::dependencies::{self, Install};
 use crate::session::link::{self, Link};
 use crate::session::relay_watch;
+use crate::session::relocate::{self, Relocation};
 use crate::session::store::{self, announce_sessions_changed, SelectionContext, SessionMode, SessionRecord, Workspace};
 use crate::session::sync;
 use crate::session::vm_cleanup::{deleted_session_vms, run_pending_cleanups};
@@ -230,12 +236,16 @@ fn remote_system_prompt(base: &str, has_github_token: bool, services_prompt: &st
 
 /// Brings up the VM the session `id` moves to while its agent still works here (see `remote::handoff::prepare`), so the
 /// handoff after the agent's turn finds it ready. The session and its agent stay as they are; the VM stays on failure,
-/// for the handoff to retry.
+/// for the handoff to retry. A session in the repository's own checkout has nothing to prepare: the branch its VM is
+/// provisioned with exists once the handoff moved it into a worktree.
 #[tauri::command]
 pub async fn prepare_hand_off(app: AppHandle, id: Uuid, settings: VmSettings) -> Result<(), String> {
     let record = local_session(&app, id)?;
     ensure_hand_off_allowed(&record)?;
     settings.validate()?;
+    if record.workspace == Workspace::Checkout {
+        return Ok(());
+    }
     let prepared = async {
         let gateway = remote::gateway_vm(&settings).await?;
         store::update_session(&app, id, |stored| stored.leftover_vm = Some(gateway.session_vm(id)))?;
@@ -258,8 +268,9 @@ pub async fn prepare_hand_off(app: AppHandle, id: Uuid, settings: VmSettings) ->
 /// Moves the session `id` to a VM of its own, which the gateway of `settings` provisions: its agent stops here, its
 /// branch, uncommitted work, transcript and the private files its hunt.json names go to the VM, and the chat
 /// continues with the agent there. Its sub chats stay on this Mac: their agents stop while the worktree moves and start
-/// again once they are opened. On failure the session stays local, its agent starts again and the VM stays for the next
-/// attempt.
+/// again once they are opened. A session in the repository's own checkout moves into a worktree of its own first
+/// (`move_into_worktree`) and stays there, whatever becomes of the handoff. On failure the session stays local, its
+/// agent starts again and the VM stays for the next attempt.
 #[tauri::command]
 pub async fn hand_off_session(
     app: AppHandle,
@@ -269,7 +280,7 @@ pub async fn hand_off_session(
     id: Uuid,
     settings: VmSettings,
 ) -> Result<SessionView, String> {
-    let record = local_session(&app, id)?;
+    let mut record = local_session(&app, id)?;
     ensure_hand_off_allowed(&record)?;
     settings.validate()?;
     let claude_token = remote_claude_token(&app, "hand off the session").await?;
@@ -300,7 +311,13 @@ pub async fn hand_off_session(
         return Err("failed to hand off the session: its agent was started again meanwhile".into());
     }
 
+    let progress = progress_reporter(&app, id);
     let handed_off = async {
+        if record.workspace == Workspace::Checkout {
+            progress.step(RemoteStep::CreatingWorktree);
+            record = move_into_worktree(&app, &record).await?;
+            announce_sessions_changed(&app);
+        }
         let gateway = remote::gateway_vm(&settings).await?;
         store::update_session(&app, id, |stored| stored.leftover_vm = Some(gateway.session_vm(id)))?;
         let context_prompt = record.selection.as_ref().map(SelectionContext::to_system_prompt);
@@ -328,7 +345,7 @@ pub async fn hand_off_session(
             token_input: &token_input,
             local_mode: local_mode.as_deref(),
         };
-        remote::handoff::hand_off(request, &progress_reporter(&app, id)).await
+        remote::handoff::hand_off(request, &progress).await
     }
     .await;
 
@@ -378,14 +395,46 @@ async fn end_starts(registry: &SessionRegistry, ids: impl Iterator<Item = Uuid>)
     }
 }
 
-/// Rejects sessions that cannot run on a VM: sub sessions, which run here in their session's worktree, sessions in the
-/// repository's own checkout, and pull request reviews.
+/// Moves the session `record`, which works in the repository's own checkout and whose agents are stopped, into a
+/// worktree of its own (`session::relocate`), since a VM takes a branch and a worktree no one else works in: the stored
+/// records of the session and its sub chats name the worktree and its new branch from then on. The family's tmux server
+/// ends, as its windows run in the checkout, and what Hunt remembers of the checkout for these sessions is forgotten;
+/// the checkout keeps its files and its uncommitted work. Returns the session's record as stored.
+async fn move_into_worktree(app: &AppHandle, record: &SessionRecord) -> Result<SessionRecord, String> {
+    let id = record.id;
+    let is_in_family = |session: &SessionRecord| session.id == id || session.parent_id == Some(id);
+    let family: Vec<SessionRecord> = store::load_sessions(app)?.into_iter().filter(is_in_family).collect();
+    let acp_session_ids: Vec<String> = family.iter().filter_map(|session| session.acp_session_id.clone()).collect();
+    let worktree = store::worktrees_dir(app)?.join(id.to_string());
+    let claude_dir = claude_dir()?;
+    let relocation = Relocation { repo: &record.repo_path, worktree: &worktree, claude_dir: &claude_dir, acp_session_ids: &acp_session_ids };
+    let relocated = relocate::move_to_worktree(&relocation).await?;
+    let moved = match store::move_to_worktree(app, id, &worktree, &relocated.branch, &relocated.base_ref, &relocated.base_commit) {
+        Ok(moved) => moved,
+        Err(error) => {
+            relocate::discard(&relocation, &relocated.branch).await;
+            return Err(error);
+        }
+    };
+
+    if let Err(error) = tmux::kill_server(id).await {
+        eprintln!("ending the tmux server of session {id} failed: {error}");
+    }
+    for session in &family {
+        app.state::<CheckRegistry>().forget(session.id);
+        lsp::forget_session(&app.state::<LspRegistry>(), session.id);
+        app.state::<DocumentRegistry>().forget_session(session.id);
+    }
+    forget_worktree_if_unused(app, &record.repo_path);
+    dependencies::ensure(app, record.repo_path.clone(), worktree, Install::Updating);
+    Ok(moved)
+}
+
+/// Rejects sessions that cannot run on a VM: sub sessions, which run here in their session's worktree, and pull request
+/// reviews.
 fn ensure_hand_off_allowed(record: &SessionRecord) -> Result<(), String> {
     if record.parent_id.is_some() {
         return Err("failed to hand off the session: a sub session runs here in its session's worktree".into());
-    }
-    if record.workspace != Workspace::Worktree {
-        return Err("failed to hand off the session: sessions in the repository's own checkout stay local".into());
     }
     if record.pull_request.is_some() {
         return Err("failed to hand off the session: pull request reviews stay local".into());

@@ -561,6 +561,11 @@ impl DocumentRegistry {
         self.sessions.lock().unwrap().retain(|_, session_worktree| session_worktree != worktree);
     }
 
+    /// Forgets the worktree remembered for session `id`, which moved to another one; its next edit reads it again.
+    pub fn forget_session(&self, id: Uuid) {
+        self.sessions.lock().unwrap().remove(&id);
+    }
+
     /// The texts of `worktree`'s documents with unsaved edits by path, for searches that must find what the editors show.
     pub async fn unsaved_texts(&self, worktree: &Path) -> HashMap<String, Arc<str>> {
         let entry = self.worktrees.lock().unwrap().get(worktree).cloned();

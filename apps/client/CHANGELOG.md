@@ -1,3 +1,9 @@
+## 0.178.1 (2026-12-03)
+
+### 🩹 Fixes
+
+- **client:** mark the commits a checked-out default branch shares with its copy on the remote in the Git log ([5414d89a](https://github.com/unshoppable/hunt/commit/5414d89a))
+
 ## 0.178.0 (2026-12-03)
 
 ### 🚀 Features

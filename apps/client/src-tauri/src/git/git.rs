@@ -1515,7 +1515,8 @@ pub async fn log(repo: &Path, query: &LogQuery) -> Result<Vec<Commit>, String> {
 
 /// The commits of the branch `reference` that its base lacks: the filtered branch's own work. The base is the
 /// checked-out branch, or the default branch when `reference` is the checked-out branch itself (also as its remote
-/// copy). `None` when `reference` is not a branch or is the default branch, so nothing is marked as shared.
+/// copy); a checked-out local default branch is measured against its copy on the remote. `None` when `reference` is
+/// not a branch, is the default branch itself or has no commit its base lacks, so nothing is marked as shared.
 async fn own_commits(repo: &Path, reference: &str) -> Result<Option<HashSet<String>>, String> {
     let name = if rev_parse(repo, &format!("refs/heads/{reference}")).await.is_ok() {
         reference
@@ -1526,14 +1527,15 @@ async fn own_commits(repo: &Path, reference: &str) -> Result<Option<HashSet<Stri
     };
     let base = if name == current_branch(repo).await? {
         match default_branch(repo).await {
-            Some(base) if base.split_once('/').map_or(base.as_str(), |(_, name)| name) != name => base,
+            Some(base) if base != reference => base,
             _ => return Ok(None),
         }
     } else {
         "HEAD".to_string()
     };
     let output = run_git(repo, &["rev-list", "--max-count=5000", reference, "--not", base.as_str(), "--"]).await?;
-    Ok(Some(output.split_whitespace().map(str::to_string).collect()))
+    let own: HashSet<String> = output.split_whitespace().map(str::to_string).collect();
+    Ok((!own.is_empty()).then_some(own))
 }
 
 /// The branch the repository's work goes into: the remote branch `origin/HEAD` points at, else a local `main` or
@@ -2158,6 +2160,16 @@ mod tests {
         git(repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).await;
         let commits = log(repo, &query("origin/feat/x", "")).await.unwrap();
         assert_eq!(shared(&commits), [("on feat".to_string(), false), ("init".to_string(), true)]);
+
+        // The checked-out default branch is measured against its copy on the remote, which itself marks nothing.
+        git(repo, &["checkout", "-q", "main"]).await;
+        for reference in ["main", "origin/main"] {
+            assert!(log(repo, &query(reference, "")).await.unwrap().iter().all(|commit| !commit.is_shared));
+        }
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "ahead of origin"]).await;
+        let commits = log(repo, &query("main", "")).await.unwrap();
+        assert_eq!(shared(&commits), [("ahead of origin".to_string(), false), ("on main".to_string(), true), ("init".to_string(), true)]);
+        assert!(log(repo, &query("origin/main", "")).await.unwrap().iter().all(|commit| !commit.is_shared));
     }
 
     #[tokio::test]

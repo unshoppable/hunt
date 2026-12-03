@@ -122,8 +122,8 @@ function textWidth(text: string, font: string): number {
 }
 
 /**
- * Translucent area behind the files of one folder, labeled with the folder's module and short path in its top-left
- * corner; only the label catches the mouse, to show the full path. The edges run behind the area; the label sits on
+ * Translucent area behind the files of one module or folder, labeled with the module's name or the folder's short path
+ * in its top-left corner; only the label catches the mouse, to show the full path. The edges run behind the area; the label sits on
  * an opaque copy of the area's tint, so an edge stops at the label instead of crossing its icon and text.
  */
 export function FolderGroupView({ data }: NodeProps<FolderGroupNode>) {

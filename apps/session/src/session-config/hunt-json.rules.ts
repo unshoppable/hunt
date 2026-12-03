@@ -80,7 +80,7 @@ const STEP_CHECKS_RULE = `must be "*" for every check or a list of at most ${MAX
 /** `version`: the contract version, 3. */
 export const ZodContractVersion = z.literal(3, { error: "must be 3" });
 
-/** The name of a service or a check. */
+/** The name of a service, a check or a module. */
 export const ZodServiceName = z.string({ error: SERVICE_NAME_RULE }).check(z.regex(SERVICE_NAME, SERVICE_NAME_RULE));
 
 /** `command`: one non-empty line of at most 4096 characters; a line break and the length are both reported. */
@@ -90,7 +90,7 @@ export const ZodCommandLine = z.string({ error: NON_EMPTY_STRING_RULE }).check(
   z.refine((command) => command.length <= MAX_COMMAND_LENGTH, `must be at most ${MAX_COMMAND_LENGTH} characters long`),
 );
 
-/** `cwd` and `adrDir`: a folder relative to the worktree, whose segments are none `.` or `..`. */
+/** `cwd`, `adrDir` and the folder of a module: a folder relative to the worktree, whose segments are none `.` or `..`. */
 export const ZodWorktreeFolder = z.string({ error: FOLDER_RULE }).check(z.refine(isWorktreePath, FOLDER_RULE));
 
 /** `declinedGuardrailsFile`: a file relative to the worktree, whose segments are none `.` or `..`. */

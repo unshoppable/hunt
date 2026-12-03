@@ -200,6 +200,12 @@ describe("HuntJson services", () => {
       ...["/srv/adr", "../adr", "a/./b", "", 1].map((adrDir): [unknown, string[]] => [{ ...web({}), adrDir }, [`adrDir: ${CWD_RULE}`]]),
       ...["", "Guardrail", "guard rail", "-guardrail", "a--b", "a".repeat(65), 1].map((guardrailSkill): [unknown, string[]] => [{ ...web({}), guardrailSkill }, [`guardrailSkill: ${SKILL_NAME_RULE}`]]),
       ...["/srv/declines.jsonl", "../declines.jsonl", "", 1].map((declinedGuardrailsFile): [unknown, string[]] => [{ ...web({}), declinedGuardrailsFile }, [`declinedGuardrailsFile: ${FILE_RULE}`]]),
+      [{ ...web({}), modules: ["apps/web"] }, ["modules: must be an object"]],
+      [
+        { ...web({}), modules: { Web: "apps/web", api: "../api", admin: 1, shop: "apps/shop", store: "apps/shop" } },
+        [`modules.Web: ${NAME_RULE}`, `modules.api: ${CWD_RULE}`, `modules.admin: ${CWD_RULE}`, "modules.store: apps/shop is the folder of the module shop already"],
+      ],
+      [{ ...web({}), modules: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`module-${index}`, `apps/module-${index}`])) }, ["modules: must hold at most 64 modules"]],
       [{ ...web({}), swf: "claude-opus-5-5" }, ["swf: must be an object"]],
       [{ ...web({}), swf: { model: "claude-opus-5-5", effort: "high", humanReviewPaths: ["**/migrations/**"], skills: SKILLS, color: "red" } }, ["swf.color: unknown field"]],
       [{ ...web({}), swf: {} }, [`swf.steps: ${SKILLS_RULE}`]],
@@ -711,6 +717,11 @@ describe("environments", () => {
 
   it("accepts the name of the guardrail skill", () => {
     expect(problemsOf({ ...web({}), guardrailSkill: "team-lessons-2" })).toEqual([]);
+  });
+
+  it("accepts the modules of the repository, one inside another too", () => {
+    expect(problemsOf({ ...web({}), modules: { shop: "apps/shop", "shop-web": "apps/shop/web", claude: ".claude" } })).toEqual([]);
+    expect(problemsOf({ ...web({}), modules: {} })).toEqual([]);
   });
 
   it("accepts the file of the declined guardrail suggestions", () => {

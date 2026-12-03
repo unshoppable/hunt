@@ -2,13 +2,14 @@
  * A repository's `hunt.json` in contract version 3: the services of the repository, which Hunt runs on a session's VM
  * as systemd units that the agent starts when its task needs them, each with the ignored files it needs in a worktree,
  * the checks a person runs from the client's Checks tab, the settings of the sessions the gateway's poller starts
- * for the repository's `swf` issues, the folder of its architectural decision records and the file of its declined
- * guardrail suggestions.
+ * for the repository's `swf` issues, the folder of its architectural decision records, the file of its declined
+ * guardrail suggestions and the modules its files belong to.
  *
  *   {
  *     "version": 3,
  *     "adrDir": "docs/adr",
  *     "declinedGuardrailsFile": "docs/declined-guardrails.jsonl",
+ *     "modules": { "backend": "apps/backend", "web": "apps/web" },
  *     "swf": {
  *       "model": "claude-opus-5-5", "effort": "high", "maxGateRuns": 5, "humanReviewPaths": ["apps/backend/migrations/**"],
  *       "steps": {
@@ -124,6 +125,10 @@
  * - `declinedGuardrailsFile`: optional, the file the client appends a guardrail suggestion to when the user declines
  *   it and that the guardrail skill greps; it follows the rules of a service's `cwd` and is
  *   `.claude/declined-guardrails.jsonl` without it. The VM only validates it.
+ * - `modules`: optional, at most 64 modules of the repository, each named like a service and given the folder that
+ *   holds its files, which follows the rules of a service's `cwd` and is the folder of no other module; a module may
+ *   lie inside another. The client's dependency diagram draws one area per module around its files and labels their
+ *   folders with its name; without the section the client derives the modules from the paths. The VM only validates it.
  *
  * `<short>` is the first 8 hex digits of the session ID. `session-config.main.ts` writes the session's environment, one
  * environment file per service and the configuration of the VM's preview proxy.
@@ -173,7 +178,7 @@ import { at, parseField, parseOptionalField, Problems, record } from "./problems
 import { ServiceConfig } from "./service-config.value-object.ts";
 import { SwfSettings } from "./swf-settings.value-object.ts";
 
-const ROOT_FIELDS = ["version", "adrDir", "guardrailSkill", "declinedGuardrailsFile", "swf", "services", "checks"];
+const ROOT_FIELDS = ["version", "adrDir", "guardrailSkill", "declinedGuardrailsFile", "modules", "swf", "services", "checks"];
 const SWF_FIELDS = ["model", "effort", "maxGateRuns", "questionPrefix", "projectStatus", "mergeMethod", "humanReviewPaths", "steps", "skills"];
 const PROJECT_STATUS_FIELDS = ["inProgress", "inReview", "done"];
 const STEP_FIELDS = ["skill", "model", "effort", "maxReturns", "minSeverity", "checks"];
@@ -183,6 +188,8 @@ const MAX_SERVICES = 64;
 const SERVICES_RULE = `must hold 1 to ${MAX_SERVICES} services`;
 const MAX_CHECKS = 32;
 const CHECKS_RULE = `must hold at most ${MAX_CHECKS} checks`;
+const MAX_MODULES = 64;
+const MODULES_RULE = `must hold at most ${MAX_MODULES} modules`;
 const CONTRACT_2_PROBLEM = 'the preview section of contract 2 is no longer read; hunt.json holds {"version": 3, "services": {…}} at its root';
 /** Hunt has no default skill: the client's dialog on opening a session of the repository adds the missing entries. */
 const SKILLS_RULE = `must name the skill of every agent step (${AGENT_STEPS.join(", ")}); Hunt asks to add them when a session of the repository opens`;
@@ -293,15 +300,43 @@ function parseRoot(document: unknown, problems: Problems): HuntJsonDraft | undef
     if (ROOT_FIELDS.includes(key)) continue;
     problems.add(at("", key), key === "preview" ? CONTRACT_2_PROBLEM : "unknown field");
   }
+  const version = parseField(ZodContractVersion, root.version, "version", problems);
+  const adrDir = parseOptionalField(ZodWorktreeFolder, root.adrDir, "adrDir", problems);
+  const guardrailSkill = parseOptionalField(ZodSkillName, root.guardrailSkill, "guardrailSkill", problems);
+  const declinedGuardrailsFile = parseOptionalField(ZodWorktreeFile, root.declinedGuardrailsFile, "declinedGuardrailsFile", problems);
+  // Validated only: the client's dependency diagram reads the modules, the VM does not.
+  checkModules(root.modules, problems);
   return {
-    version: parseField(ZodContractVersion, root.version, "version", problems),
-    adrDir: parseOptionalField(ZodWorktreeFolder, root.adrDir, "adrDir", problems),
-    guardrailSkill: parseOptionalField(ZodSkillName, root.guardrailSkill, "guardrailSkill", problems),
-    declinedGuardrailsFile: parseOptionalField(ZodWorktreeFile, root.declinedGuardrailsFile, "declinedGuardrailsFile", problems),
+    version,
+    adrDir,
+    guardrailSkill,
+    declinedGuardrailsFile,
     swf: parseSwf(root.swf, declaredNames(root.checks), problems),
     services: parseServices(root.services, problems),
     checks: parseChecks(root.checks, problems),
   };
+}
+
+/** Reports the problems of the optional `modules` section: its size, each name and folder, and a folder two modules share. */
+function checkModules(value: unknown, problems: Problems): void {
+  if (value === undefined) return;
+  const entries = Object.entries(record(value, "modules", null, problems) ?? {});
+  if (entries.length > MAX_MODULES) {
+    problems.add("modules", MODULES_RULE);
+  }
+  const nameByFolder = new Map<string, string>();
+  for (const [name, entry] of entries) {
+    const path = at("modules", name);
+    if (!parseField(ZodServiceName, name, path, problems)) continue;
+    const folder = parseField(ZodWorktreeFolder, entry, path, problems);
+    if (folder === undefined) continue;
+    const other = nameByFolder.get(folder);
+    if (other) {
+      problems.add(path, `${folder} is the folder of the module ${other} already`);
+    } else {
+      nameByFolder.set(folder, name);
+    }
+  }
 }
 
 /** The names of the entries of the object `value` that follow ZodServiceName, for the references the walk meets before the entries. */

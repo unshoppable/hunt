@@ -17,7 +17,7 @@ import { errorText } from "../ui/error-text.utils";
 import { useReviewCommentCounts } from "../review/review-comments.hook";
 import { SECONDARY_BUTTON_XS } from "../ui/buttons.constants";
 import { DependencyCard, type OutgoingDependency } from "./dependencies/DependencyCard";
-import { buildDiagram, litByHover, type DiagramNode } from "./diagram.utils";
+import { HUNT_JSON, buildDiagram, litByHover, modulesOf, type DiagramNode, type PathAlias } from "./diagram.utils";
 import { DiagramStatusBadge, DiagramTypeDropdown, GenerateSplitButton } from "./DiagramToolbar";
 import { openDiffWindow } from "../diff/diff-window.utils";
 import { FileFilterPopover } from "./FileFilterPopover";
@@ -44,7 +44,8 @@ const FILE_HOVER_DELAY = 100;
  * plus the uncommitted changes), one node per changed file, sized by its changed lines,
  * with the imports read from the files and the dependencies the agent wrote to `.hunt/diagrams/dependencies.react-flow.json` as labeled
  * edges; hovering an edge shows what the dependency is used for, hovering a file lights up the files it depends on
- * and lists them in a card. Unchanged files the agent added for context are dimmed, and files of the same folder
+ * and lists them in a card. Unchanged files the agent added for context are dimmed, and files of the same module
+ * (those `modules` of the worktree's hunt.json declares, else the ones derived from the paths, where a folder outside every module counts as one)
  * share a translucent group area. A click on a changed file opens its diff in a window of its own; the "Files" popover hides files
  * from the diagram, the relevance and glob filters beside it hide files by the agent's review rating and by path. Directories read as their module and a shortened folder path, the full path shows on hover; the
  * legend above the footer lists the modules' root folders. The agent generates the diagram only on a click on the generate button.
@@ -67,6 +68,8 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
   const [stats, setStats] = useState<ChangeStat[]>([]);
   /** Edges read from the import statements of the changed files. */
   const [importEdges, setImportEdges] = useState<GraphEdge[]>([]);
+  /** The modules hunt.json declares, null without any; reread with every edit. */
+  const [modules, setModules] = useState<PathAlias[] | null>(null);
   /** Changed files unchecked in the filter popover, remembered per session; new files start checked. */
   const excludedPaths = useSettingsStore((state) => state.graphExcludedFiles[sessionId]);
   const excluded = useMemo(() => new Set(excludedPaths), [excludedPaths]);
@@ -139,6 +142,12 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
     { delayMs: hasLoadedRef.current ? 300 : 0 },
   );
 
+  useLoad(
+    () => commands.readFile(sessionId, HUNT_JSON).then(modulesOf, () => null),
+    { onValue: setModules, onError: (reason) => setError(errorText(reason)) },
+    [sessionId, editVersion],
+  );
+
   // Imports between changed files and the agent's context files; reread whenever the files or the graph change.
   useLoad(
     () => {
@@ -152,8 +161,8 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
 
   const diagramFilter = useMemo(() => ({ minReview: graphFilter.minReview, hiddenGlobs: splitGlobs(graphFilter.hiddenGlobs) }), [graphFilter]);
   const diagram = useMemo(
-    () => buildDiagram(graph ?? EMPTY_GRAPH, importEdges, files, stats, excluded, diagramFilter, fileNodeMinWidth),
-    [graph, importEdges, files, stats, excluded, diagramFilter],
+    () => buildDiagram(graph ?? EMPTY_GRAPH, importEdges, files, stats, excluded, diagramFilter, fileNodeMinWidth, modules),
+    [graph, importEdges, files, stats, excluded, diagramFilter, modules],
   );
   const checkedCount = files.filter((file) => !excluded.has(file.path)).length;
 

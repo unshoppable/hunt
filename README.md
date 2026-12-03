@@ -948,7 +948,12 @@ writes; the VM only validates it. An optional `guardrailSkill` names the Claude 
 button invokes (`"guardrailSkill": "team-lessons"`, `guardrail` without it; see "Guardrails"); the VM only validates
 the name. An optional `declinedGuardrailsFile` names the file "Decline" appends a guardrail suggestion to
 (`"declinedGuardrailsFile": "docs/declined-guardrails.jsonl"`, `.claude/declined-guardrails.jsonl` without it); the VM
-only validates it. The client's Checks tab runs the checks in tmux windows: in the worktree on the Mac, or on the session VM in
+only validates it. An optional `modules` section names up to 64 modules of the repository with the folder of each
+(`"modules": {"backend": "apps/backend", "web": "apps/web"}`), a module inside another allowed: the dependency diagram
+of the Architecture tab draws one area per module around its files, labels their folders with its name and leaves a
+file outside every module without an area. Without the section it derives the modules from the paths (the folder
+before the first `src`, `lib` or `app`) and gives a folder outside every module an area of its own; the VM only
+validates the section. The client's Checks tab runs the checks in tmux windows: in the worktree on the Mac, or on the session VM in
 the tmux session `app`, as `agent` in a login shell (see "Checks"). `hunt-ctl check <worktree> <name>` runs a check
 without tmux, as `agent` in a login shell with `FORCE_COLOR=1`, passes its output through and exits with its exit status.
 `session-config` writes one environment file per service to

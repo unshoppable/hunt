@@ -4,13 +4,14 @@ import type { ReviewLevel } from "../common/diagram/diagram.types";
 import type { ChangeStat } from "../diff/diff.types";
 import type { ArchitectureGraph, GraphEdge } from "./graph.types";
 import { dirName } from "../common/path/path.utils";
+import { isRecord } from "../../../../libs/domain/src/shared/json-rpc.utils.ts";
 
 /** Smallest and largest node box; a changed file grows with its share of the changed lines, any box beyond them to show its name in full. */
 export const MIN_NODE_WIDTH = 180;
 export const MAX_NODE_WIDTH = 300;
 export const MIN_NODE_HEIGHT = 56;
 export const MAX_NODE_HEIGHT = 100;
-/** A folder gets a group area once this many shown files sit directly in it. */
+/** A module, or a folder of a repository that declares no modules, gets a group area once it holds this many shown files. */
 const MIN_GROUP_NODES = 2;
 /** The ellipsis in a directory label stands for at least this many folders; hiding a single one saves too little. */
 const MIN_ELIDED_FOLDERS = 2;
@@ -42,15 +43,36 @@ export type DiagramNode = {
   removed: number;
   width: number;
   height: number;
-  /** Group area of the file's folder; unset when the folder has too few shown files for one. */
+  /** Group area of the file's module, or of its folder where `groupByModule` groups folders; unset when that holds too few shown files for one. */
   groupId?: string;
 };
 
-/** A translucent area around the shown files of one folder, so the module they belong to is visible. */
+/** A translucent area around the shown files of one module, or of one folder where `groupByModule` groups folders; `directory` is the module's root or that folder. */
 export type DiagramGroup = { id: string; directory: string; shortDirectory: ShortPath; nodePaths: string[] };
 
-/** A module in the legend: its name `alias` stands for its root folder `prefix`, e.g. `ppp-rl-backend` for `apps/ppp-rl/backend`. */
+/** A module: its name `alias` stands for its root folder `prefix`, e.g. `ppp-rl-backend` for `apps/ppp-rl/backend`. */
 export type PathAlias = { alias: string; prefix: string };
+
+/** The repository's Hunt configuration, whose optional `modules` names the modules and their root folders. */
+export const HUNT_JSON = "hunt.json";
+
+/**
+ * The modules the text of a hunt.json declares as `modules` (`{"<name>": "<folder>"}`), in the order of the file; null
+ * without the section or for an unreadable file, so the diagram derives the modules from the paths. An entry whose
+ * folder is no path inside the worktree is left out; `hunt-ctl session-config` reports it on a session VM.
+ */
+export function modulesOf(huntJson: string): PathAlias[] | null {
+  try {
+    const modules: unknown = JSON.parse(huntJson)?.modules;
+    if (!isRecord(modules)) return null;
+    return Object.entries(modules).flatMap(([alias, folder]) => {
+      const segments = typeof folder === "string" && !folder.startsWith("/") ? folder.split("/").filter((segment) => segment && segment !== ".") : [];
+      return segments.length && !segments.includes("..") ? [{ alias, prefix: segments.join("/") }] : [];
+    });
+  } catch {
+    return null;
+  }
+}
 /**
  * A directory as labels show it: `alias` names its module (null outside any), `full` the folders below the module's source
  * tree and `rest` the same with middle folders elided as `…` when there are many.
@@ -116,7 +138,9 @@ export function mergeEdges(agentEdges: GraphEdge[], importEdges: GraphEdge[]): G
  * Merges the changelist with the agent-written graph and the imports read from the files: every changed file neither
  * in `excluded` nor hidden by `filter` is a node, agent nodes without changes are kept only while an edge path through
  * files `filter` keeps connects them to a shown changed file, and edges need both endpoints shown. Changed files the
- * agent left out still appear. A box is at least `minWidth` of its node wide, the width its content needs.
+ * agent left out still appear. A box is at least `minWidth` of its node wide, the width its content needs. `modules` are
+ * the modules hunt.json declares (`modulesOf`): they alone name and group the files then, and a file outside all of them
+ * joins no group; with null the modules are derived from the paths and a folder outside every module is a group too.
  */
 export function buildDiagram(
   graph: ArchitectureGraph,
@@ -126,6 +150,7 @@ export function buildDiagram(
   excluded: Set<string>,
   filter: DiagramFilter = NO_FILTER,
   minWidth: (node: DiagramNode) => number = () => 0,
+  modules: PathAlias[] | null = null,
 ): Diagram {
   const changedByPath = new Map(changedFiles.map((file) => [file.path, file]));
   const statsByPath = new Map(stats.map((stat) => [stat.path, stat]));
@@ -182,9 +207,9 @@ export function buildDiagram(
 
   const contextPaths = graph.nodes.map((node) => node.path).filter((path) => shown.has(path) && !changedByPath.has(path));
   const shownPaths = [...shownChanged.map((file) => file.path), ...contextPaths];
-  const { legend, labelOf } = labelDirectories(shownPaths.map(dirName));
+  const { legend, labelOf, moduleOf } = labelDirectories(shownPaths.map(dirName), modules);
   const nodes = shownPaths.map(toNode);
-  const groups = groupByFolder(nodes, labelOf);
+  const groups = groupByModule(nodes, moduleOf, modules ? null : labelOf);
   const edges = allEdges
     .filter((edge) => shown.has(edge.source) && shown.has(edge.target))
     .map((edge) => ({ id: `${edge.source}->${edge.target}`, source: edge.source, target: edge.target, label: edge.label, description: edge.description }));
@@ -193,42 +218,61 @@ export function buildDiagram(
 }
 
 /**
- * One group per folder with at least `MIN_GROUP_NODES` of `nodes`, in order of first appearance, labeled by `labelOf`;
- * sets `groupId` on the members.
+ * One group per module with at least `MIN_GROUP_NODES` of `nodes`, in order of first appearance, labeled by the module's
+ * name alone. With `labelOfFolder`, a folder outside every module is a group as well, labeled by it; with null its files
+ * join no group. Sets `groupId` on the members.
  */
-export function groupByFolder(nodes: DiagramNode[], labelOf: (directory: string) => ShortPath): DiagramGroup[] {
-  const byDirectory = new Map<string, DiagramNode[]>();
+export function groupByModule(nodes: DiagramNode[], moduleOf: (directory: string) => PathAlias | null, labelOfFolder: ((directory: string) => ShortPath) | null): DiagramGroup[] {
+  const byRoot = new Map<string, { label: ShortPath; members: DiagramNode[] }>();
   for (const node of nodes) {
-    byDirectory.set(node.directory, [...(byDirectory.get(node.directory) ?? []), node]);
+    const module = moduleOf(node.directory);
+    const label = module ? { alias: module.alias, rest: "", full: "" } : labelOfFolder?.(node.directory);
+    if (!label) continue;
+    const root = module?.prefix ?? node.directory;
+    const group = byRoot.get(root) ?? { label, members: [] };
+    group.members.push(node);
+    byRoot.set(root, group);
   }
   const groups: DiagramGroup[] = [];
-  for (const [directory, members] of byDirectory) {
+  for (const [root, { label, members }] of byRoot) {
     if (members.length < MIN_GROUP_NODES) continue;
-    const id = `folder:${directory}`;
+    const id = `folder:${root}`;
     for (const member of members) {
       member.groupId = id;
     }
-    groups.push({ id, directory: directory || ".", shortDirectory: labelOf(directory), nodePaths: members.map((member) => member.path) });
+    groups.push({ id, directory: root || ".", shortDirectory: label, nodePaths: members.map((member) => member.path) });
   }
   return groups;
 }
 
 /**
- * Labels for `directories` and the legend of the modules they name. A module root is the folder before a directory's
+ * Labels for `directories` and the legend of the modules they name: those of `declared` that hold one of the
+ * directories, or with null the ones derived from the paths. A derived module root is the folder before a directory's
  * first source folder, named by its folders without the container ones, e.g. `ppp-rl-backend` for
  * `apps/ppp-rl/backend/src`. A directory at or below a root reads as the module plus its folders below the source
  * tree, any other directory as its folders after the leading source ones. Long folder paths keep the first folder and
  * the fewest trailing ones that still tell the directories apart, e.g. `ppp-rl-backend` + `api/…/import` for
- * `apps/ppp-rl/backend/src/app/api/workforce/employee/import`. `labelOf` reads a directory outside `directories` as is.
+ * `apps/ppp-rl/backend/src/app/api/workforce/employee/import`. `labelOf` reads a directory outside `directories` as is;
+ * `moduleOf` gives the module a directory sits in, null outside every module.
  */
-export function labelDirectories(directories: string[]): { legend: PathAlias[]; labelOf: (directory: string) => ShortPath } {
+export function labelDirectories(
+  directories: string[],
+  declared: PathAlias[] | null = null,
+): {
+  legend: PathAlias[];
+  labelOf: (directory: string) => ShortPath;
+  moduleOf: (directory: string) => PathAlias | null;
+} {
   const distinct = [...new Set(directories)];
-  const roots = [...new Set(distinct.map(moduleRoot).filter((root): root is string => Boolean(root)))];
-  const modules = nameModules(roots);
+  const isAtOrBelow = (directory: string, prefix: string) => directory === prefix || directory.startsWith(`${prefix}/`);
+  const modules = declared
+    ? declared.filter((module) => distinct.some((directory) => isAtOrBelow(directory, module.prefix)))
+    : nameModules([...new Set(distinct.map(moduleRoot).filter((root): root is string => Boolean(root)))]);
   const longestFirst = [...modules].sort((first, second) => second.prefix.length - first.prefix.length);
+  const moduleOf = (directory: string) => longestFirst.find((candidate) => isAtOrBelow(directory, candidate.prefix)) ?? null;
   const entries = distinct.map((directory) => {
     const segments = directory ? directory.split("/") : [];
-    const owner = longestFirst.find((candidate) => directory === candidate.prefix || directory.startsWith(`${candidate.prefix}/`));
+    const owner = moduleOf(directory);
     const below = withoutSourceFolders(segments.slice(owner ? owner.prefix.split("/").length : 0));
     const folders = owner || below.length ? below : segments;
     let tail = 1;
@@ -254,6 +298,7 @@ export function labelDirectories(directories: string[]): { legend: PathAlias[]; 
   return {
     legend: modules.filter((entry) => entry.alias !== entry.prefix),
     labelOf: (directory) => labels.get(directory) ?? { alias: null, rest: directory, full: directory },
+    moduleOf,
   };
 }
 

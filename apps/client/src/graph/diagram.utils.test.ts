@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChangedFile } from "../common/changes/changed-file.types";
 import type { ChangeStat } from "../diff/diff.types";
 import type { ArchitectureGraph } from "./graph.types";
-import { MAX_NODE_HEIGHT, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MIN_NODE_WIDTH, buildDiagram, labelDirectories, litByHover, mergeEdges, nodeSize } from "./diagram.utils";
+import { MAX_NODE_HEIGHT, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MIN_NODE_WIDTH, buildDiagram, labelDirectories, litByHover, mergeEdges, modulesOf, nodeSize } from "./diagram.utils";
 
 const graph: ArchitectureGraph = {
   nodes: [{ path: "src/a.ts", review: 4, reviewReason: "Public entry point." }, { path: "src/lib/b.ts" }, { path: "src/lib/c.ts" }, { path: "src/lonely.ts" }],
@@ -133,7 +133,64 @@ describe("buildDiagram", () => {
     expect(byPath.get("apps/web/src/pages/index.tsx")).toEqual({ alias: "web", rest: "pages", full: "pages" });
     expect(byPath.get("apps/backend/src/common/db.ts")).toEqual({ alias: "backend", rest: "common", full: "common" });
     expect(byPath.get("README.md")).toEqual({ alias: null, rest: "", full: "" });
-    expect(diagram.groups.find((group) => group.id === "folder:apps/web/src/pages")!.shortDirectory).toEqual({ alias: "web", rest: "pages", full: "pages" });
+  });
+
+  it("groups the files of a module in one area, whatever their folder", () => {
+    const monorepo: ChangedFile[] = [
+      { path: "apps/backend/src/app/user/user.service.ts", status: "M" },
+      { path: "apps/backend/src/common/db.ts", status: "M" },
+      { path: "apps/web/src/pages/index.tsx", status: "M" },
+      { path: "docs/a.md", status: "M" },
+      { path: "docs/b.md", status: "M" },
+    ];
+    const diagram = buildDiagram({ nodes: [], edges: [] }, [], monorepo, [], new Set());
+    expect(diagram.groups).toEqual([
+      {
+        id: "folder:apps/backend",
+        directory: "apps/backend",
+        shortDirectory: { alias: "backend", rest: "", full: "" },
+        nodePaths: ["apps/backend/src/app/user/user.service.ts", "apps/backend/src/common/db.ts"],
+      },
+      { id: "folder:docs", directory: "docs", shortDirectory: { alias: null, rest: "docs", full: "docs" }, nodePaths: ["docs/a.md", "docs/b.md"] },
+    ]);
+    expect(diagram.nodes.find((node) => node.path === "apps/web/src/pages/index.tsx")!.groupId).toBeUndefined();
+  });
+
+  it("names and groups the files by the declared modules alone", () => {
+    const monorepo: ChangedFile[] = [
+      { path: "apps/shop/backend/src/app/user/user.service.ts", status: "M" },
+      { path: "apps/shop/backend/migrations/1.ts", status: "M" },
+      { path: "apps/shop/web/src/pages/index.tsx", status: "M" },
+      { path: "apps/shop/web/e2e/index.spec.ts", status: "M" },
+      { path: "docs/a.md", status: "M" },
+      { path: "docs/b.md", status: "M" },
+    ];
+    const modules = [
+      { alias: "shop", prefix: "apps/shop" },
+      { alias: "shop-web", prefix: "apps/shop/web" },
+      { alias: "unused", prefix: "apps/unused" },
+    ];
+    const diagram = buildDiagram({ nodes: [], edges: [] }, [], monorepo, [], new Set(), undefined, undefined, modules);
+    expect(diagram.legend).toEqual(modules.slice(0, 2));
+    expect(diagram.groups).toEqual([
+      {
+        id: "folder:apps/shop",
+        directory: "apps/shop",
+        shortDirectory: { alias: "shop", rest: "", full: "" },
+        nodePaths: ["apps/shop/backend/src/app/user/user.service.ts", "apps/shop/backend/migrations/1.ts"],
+      },
+      {
+        id: "folder:apps/shop/web",
+        directory: "apps/shop/web",
+        shortDirectory: { alias: "shop-web", rest: "", full: "" },
+        nodePaths: ["apps/shop/web/src/pages/index.tsx", "apps/shop/web/e2e/index.spec.ts"],
+      },
+    ]);
+    const byPath = new Map(diagram.nodes.map((node) => [node.path, node]));
+    expect(byPath.get("apps/shop/backend/migrations/1.ts")!.shortDirectory).toEqual({ alias: "shop", rest: "backend/migrations", full: "backend/migrations" });
+    expect(byPath.get("apps/shop/web/src/pages/index.tsx")!.shortDirectory).toEqual({ alias: "shop-web", rest: "pages", full: "pages" });
+    expect(byPath.get("docs/a.md")!.shortDirectory).toEqual({ alias: null, rest: "docs", full: "docs" });
+    expect(byPath.get("docs/a.md")!.groupId).toBeUndefined();
   });
 
   it("works without a graph: changed files appear as unconnected nodes", () => {
@@ -141,6 +198,23 @@ describe("buildDiagram", () => {
     expect(diagram.nodes).toHaveLength(2);
     expect(diagram.nodes.every((node) => node.width === MIN_NODE_WIDTH)).toBe(true);
     expect(diagram.edges).toEqual([]);
+  });
+});
+
+describe("modulesOf", () => {
+  it("reads the modules hunt.json declares, in the order of the file", () => {
+    expect(modulesOf('{ "version": 3, "modules": { "web": "./apps/web/", "backend": "apps/backend" } }')).toEqual([
+      { alias: "web", prefix: "apps/web" },
+      { alias: "backend", prefix: "apps/backend" },
+    ]);
+    expect(modulesOf('{ "modules": {} }')).toEqual([]);
+  });
+
+  it("leaves out a folder outside the worktree and is null without the section or for an unreadable file", () => {
+    expect(modulesOf('{ "modules": { "web": "apps/web", "etc": "/etc", "up": "../up", "root": ".", "seven": 7 } }')).toEqual([{ alias: "web", prefix: "apps/web" }]);
+    for (const huntJson of ["", "{", "null", '{ "version": 3 }', '{ "modules": 7 }', '{ "modules": ["apps/web"] }']) {
+      expect(modulesOf(huntJson)).toBeNull();
+    }
   });
 });
 

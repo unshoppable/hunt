@@ -1,3 +1,9 @@
+## 0.176.0 (2026-12-03)
+
+### 🚀 Features
+
+- **client:** mark sub sessions with a rail and tighten double shift, ⌘W and dropped files ([38b220f5](https://github.com/unshoppable/hunt/commit/38b220f5))
+
 ## 0.175.1 (2026-12-02)
 
 ### 🩹 Fixes

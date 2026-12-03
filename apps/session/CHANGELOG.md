@@ -1,3 +1,9 @@
+## 0.37.0 (2026-12-03)
+
+### 🚀 Features
+
+- group the dependency diagram by the modules hunt.json declares ([def442da](https://github.com/unshoppable/hunt/commit/def442da))
+
 ## 0.36.9 (2026-11-13)
 
 This was a version bump only for session to align it with other projects, there were no code changes.

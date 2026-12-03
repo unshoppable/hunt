@@ -574,11 +574,11 @@ async function performAction(scope: GitScope, ref: GitRef, action: BranchAction)
       await commands.gitUpdateBranch(scope.id);
       return `Updated ${ref.name} from ${upstream}`;
     case "pull": {
-      const didMove = await commands.gitPullBranch(scope, ref.name);
-      return didMove ? `Pulled ${upstream} into ${ref.name}` : `${ref.name} is up to date with ${upstream}`;
+      const count = await commands.gitPullBranch(scope, ref.name);
+      return count ? `Pulled ${commitCount(count)} from ${upstream} into ${ref.name}` : `${ref.name} is up to date with ${upstream}`;
     }
     case "forcePull": {
-      const lost = ref.ahead ? `The ${ref.ahead} ${ref.ahead === 1 ? "commit" : "commits"} it has that ${upstream} lacks are lost.` : `Commits it has that ${upstream} lacks are lost.`;
+      const lost = ref.ahead ? `The ${commitCount(ref.ahead)} it has that ${upstream} lacks are lost.` : `Commits it has that ${upstream} lacks are lost.`;
       if (!(await confirmDestructive(`Force pull ${ref.name}?\n\n${ref.name} is reset to ${upstream}. ${lost}`, "Force pull"))) return null;
       await commands.gitForcePullBranch(scope, ref.name);
       return `Reset ${ref.name} to ${upstream}`;
@@ -588,17 +588,15 @@ async function performAction(scope: GitScope, ref: GitRef, action: BranchAction)
       return `Fetched ${ref.name}`;
     case "push":
       if (scope.kind !== "session") return null;
-      await commands.pushBranch(scope.id);
-      return `Pushed ${ref.name} to ${upstream}`;
+      return pushed(await commands.pushBranch(scope.id), ref.name, upstream);
     case "pushBranch":
-      await commands.gitPushLocalBranch(scope, ref.name);
-      return `Pushed ${ref.name} to origin/${ref.name}`;
+      return pushed(await commands.gitPushLocalBranch(scope, ref.name), ref.name, `origin/${ref.name}`);
     case "forcePushBranch": {
       const remote = `origin/${ref.name}`;
-      const lost = ref.behind ? `The ${ref.behind} ${ref.behind === 1 ? "commit" : "commits"} ${remote} has that ${ref.name} lacks are lost.` : `Commits ${remote} has that ${ref.name} lacks are lost.`;
+      const lost = ref.behind ? `The ${commitCount(ref.behind)} ${remote} has that ${ref.name} lacks are lost.` : `Commits ${remote} has that ${ref.name} lacks are lost.`;
       if (!(await confirmDestructive(`Force push ${ref.name}?\n\n${remote} is set to ${ref.name}. ${lost}`, "Force push"))) return null;
-      await commands.gitForcePushLocalBranch(scope, ref.name);
-      return `Force pushed ${ref.name} to ${remote}`;
+      const count = await commands.gitForcePushLocalBranch(scope, ref.name);
+      return `Force pushed ${ref.name} to ${remote} (${commitCount(count)})`;
     }
     case "delete":
       return (await deleteLocalBranch(scope, ref.name)) ? `Deleted ${ref.name}` : null;
@@ -612,6 +610,15 @@ async function performAction(scope: GitScope, ref: GitRef, action: BranchAction)
     case "compare":
       return null;
   }
+}
+
+function commitCount(count: number): string {
+  return `${count} ${count === 1 ? "commit" : "commits"}`;
+}
+
+/** The toast of a push of `branch` that published `count` commits to `target`. */
+function pushed(count: number, branch: string, target: string): string {
+  return count ? `Pushed ${commitCount(count)} from ${branch} to ${target}` : `Nothing to push: ${target} already has every commit of ${branch}`;
 }
 
 async function deleteLocalBranch(scope: GitScope, branch: string): Promise<boolean> {

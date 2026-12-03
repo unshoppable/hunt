@@ -59,14 +59,14 @@ export const commands = {
   gitReset: (scope: GitScope, branch: string, commit: string, mode: ResetMode) => invoke<void>("git_reset", { scope, branch, commit, mode }),
   /** Rebases the session's branch onto the branch its push lands on, fetched first. */
   gitUpdateBranch: (sessionId: string) => invoke<void>("git_update_branch", { id: sessionId }),
-  /** Fast-forwards another local branch to its upstream, fetched first; `false` when the upstream has no commits it lacks. */
-  gitPullBranch: (scope: GitScope, branch: string) => invoke<boolean>("git_pull_branch", { scope, branch }),
+  /** Fast-forwards another local branch to its upstream, fetched first; resolves to the number of commits it gained, 0 when the upstream has no commits it lacks. */
+  gitPullBranch: (scope: GitScope, branch: string) => invoke<number>("git_pull_branch", { scope, branch }),
   /** Resets another local branch to its upstream, fetched first; the commits the upstream lacks are lost. */
   gitForcePullBranch: (scope: GitScope, branch: string) => invoke<void>("git_force_pull_branch", { scope, branch }),
-  /** Pushes a local branch other than the session's to the branch of the same name on `origin`. */
-  gitPushLocalBranch: (scope: GitScope, branch: string) => invoke<void>("git_push_local_branch", { scope, branch }),
+  /** Pushes a local branch other than the session's to the branch of the same name on `origin`; resolves to the number of commits the push published. */
+  gitPushLocalBranch: (scope: GitScope, branch: string) => invoke<number>("git_push_local_branch", { scope, branch }),
   /** Force pushes a local branch other than the session's to `origin`; the commits `origin` has that it lacks are dropped, unless `origin` moved since the last fetch. */
-  gitForcePushLocalBranch: (scope: GitScope, branch: string) => invoke<void>("git_force_push_local_branch", { scope, branch }),
+  gitForcePushLocalBranch: (scope: GitScope, branch: string) => invoke<number>("git_force_push_local_branch", { scope, branch }),
   /** Renames a local branch; the sessions on it follow, a remote one refuses. */
   gitRenameBranch: (scope: GitScope, branch: string, newName: string) => invoke<void>("git_rename_branch", { scope, branch, newName }),
   /** Makes `target` on `origin` the branch a push of the session lands on, here and on the session's VM; a poller session refuses. */

@@ -277,18 +277,18 @@ async fn session_of_branch(app: &AppHandle, repo: &Path, branch: &str) -> Result
     Ok(store::load_sessions(app)?.into_iter().find(|record| record.parent_id.is_none() && record.worktree_path == worktree))
 }
 
-/// Fast-forwards the local branch `branch`, another one than the session's, to its upstream as fetched now; `false`
-/// when the upstream has no commits the branch lacks. The branch of another session moves in its worktree through
-/// `move_head`.
+/// Fast-forwards the local branch `branch`, another one than the session's, to its upstream as fetched now and returns
+/// the number of commits it gained; 0 when the upstream has no commits the branch lacks. The branch of another session
+/// moves in its worktree through `move_head`.
 #[tauri::command]
-pub async fn git_pull_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<bool, String> {
+pub async fn git_pull_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<u32, String> {
     let (directory, _) = git_scope(&app, &scope).await?;
     let Some(record) = session_of_branch(&app, &directory, &branch).await? else {
         return git::fast_forward_branch(&directory, &branch).await;
     };
     let before = git::rev_parse(&record.worktree_path, "HEAD").await?;
     move_head(&app, &record, HeadMove::Pull(branch)).await?;
-    Ok(git::rev_parse(&record.worktree_path, "HEAD").await? != before)
+    git::commit_count(&record.worktree_path, &[&format!("{before}..HEAD")]).await
 }
 
 /// Resets the local branch `branch`, another one than the session's, to its upstream as fetched now; the commits the
@@ -303,17 +303,18 @@ pub async fn git_force_pull_branch(app: AppHandle, scope: GitScope, branch: Stri
 }
 
 /// Pushes the local branch `branch`, another one than the session's (see `push_branch`), to the branch of the same
-/// name on `origin`.
+/// name on `origin`; returns the number of commits the push published.
 #[tauri::command]
-pub async fn git_push_local_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<(), String> {
+pub async fn git_push_local_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<u32, String> {
     let (directory, _) = git_scope(&app, &scope).await?;
     git::push_local_branch(&directory, &branch).await
 }
 
 /// Force pushes the local branch `branch`, another one than the session's, to the branch of the same name on
 /// `origin`; the commits `origin` has there that `branch` lacks are dropped, unless `origin` moved since the last fetch.
+/// Returns the number of commits the push published.
 #[tauri::command]
-pub async fn git_force_push_local_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<(), String> {
+pub async fn git_force_push_local_branch(app: AppHandle, scope: GitScope, branch: String) -> Result<u32, String> {
     let (directory, _) = git_scope(&app, &scope).await?;
     git::force_push_local_branch(&directory, &branch).await
 }

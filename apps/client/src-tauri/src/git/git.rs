@@ -1207,25 +1207,26 @@ async fn fetch_upstream(repo: &Path, branch: &str) -> Result<String, String> {
     Ok(upstream.to_string())
 }
 
-/// Fast-forwards the local branch `branch` to its upstream as fetched now, like `git pull --ff-only`; `false` when the
-/// upstream has no commits the branch lacks, which leaves it as it is. A worktree that has the branch checked out moves
-/// along; git refuses when its uncommitted changes touch a file the upstream changes. Fails without an upstream or when
-/// both have commits the other lacks.
-pub async fn fast_forward_branch(repo: &Path, branch: &str) -> Result<bool, String> {
+/// Fast-forwards the local branch `branch` to its upstream as fetched now, like `git pull --ff-only`, and returns the
+/// number of commits it gained; 0 when the upstream has no commits the branch lacks, which leaves it as it is. A
+/// worktree that has the branch checked out moves along; git refuses when its uncommitted changes touch a file the
+/// upstream changes. Fails without an upstream or when both have commits the other lacks.
+pub async fn fast_forward_branch(repo: &Path, branch: &str) -> Result<u32, String> {
     let upstream = fetch_upstream(repo, branch).await?;
     let local_ref = format!("refs/heads/{branch}");
     if is_ancestor(repo, &upstream, &local_ref).await {
-        return Ok(false);
+        return Ok(0);
     }
     if !is_ancestor(repo, &local_ref, &upstream).await {
         return Err(format!("failed to update {branch}: it and {upstream} both have commits the other lacks; force pull, rebase or merge instead"));
     }
     let upstream_ref = format!("refs/remotes/{upstream}");
+    let count = commit_count(repo, &[&format!("{local_ref}..{upstream_ref}")]).await?;
     match worktree_of_branch(repo, branch).await? {
         Some(worktree) => run_git(Path::new(&worktree), &["merge", "-q", "--ff-only", "--", &upstream_ref]).await?,
         None => run_git(repo, &["fetch", "-q", "--", ".", &format!("{upstream_ref}:{local_ref}")]).await?,
     };
-    Ok(true)
+    Ok(count)
 }
 
 /// Resets the local branch `branch` to its upstream as fetched now; the commits the upstream lacks are lost with it. A
@@ -1241,22 +1242,37 @@ pub async fn reset_branch_to_upstream(repo: &Path, branch: &str) -> Result<(), S
     Ok(())
 }
 
+/// Number of commits a push of the local branch `branch` to the branch of the same name on `origin` publishes: those
+/// `origin/<branch>`, as fetched last, lacks or, without a remote-tracking ref of it, those no branch of `origin` has.
+async fn unpublished_commit_count(worktree: &Path, branch: &str) -> Result<u32, String> {
+    let local_ref = format!("refs/heads/{branch}");
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    if rev_parse(worktree, &remote_ref).await.is_ok() {
+        commit_count(worktree, &[&format!("{remote_ref}..{local_ref}")]).await
+    } else {
+        commit_count(worktree, &[&local_ref, "--not", "--remotes=origin"]).await
+    }
+}
+
 /// Pushes the local branch `branch` to the branch of the same name on `origin` and makes that its upstream; `origin`
-/// rejects the push when its branch has commits `branch` lacks.
-pub async fn push_local_branch(worktree: &Path, branch: &str) -> Result<(), String> {
+/// rejects the push when its branch has commits `branch` lacks. Returns the number of commits the push published.
+pub async fn push_local_branch(worktree: &Path, branch: &str) -> Result<u32, String> {
     ensure_branch_name(worktree, branch).await?;
+    let count = unpublished_commit_count(worktree, branch).await?;
     run_git(worktree, &["push", "-q", "-u", "--", "origin", &format!("refs/heads/{branch}:refs/heads/{branch}")]).await?;
-    Ok(())
+    Ok(count)
 }
 
 /// Force pushes the local branch `branch` to the branch of the same name on `origin` and makes that its upstream; the
 /// commits `origin/<branch>` has that `branch` lacks are dropped there. The lease fails the push when `origin` moved
-/// the branch since it was fetched last, so nothing is dropped that was never seen here.
-pub async fn force_push_local_branch(worktree: &Path, branch: &str) -> Result<(), String> {
+/// the branch since it was fetched last, so nothing is dropped that was never seen here. Returns the number of commits
+/// the push published.
+pub async fn force_push_local_branch(worktree: &Path, branch: &str) -> Result<u32, String> {
     ensure_branch_name(worktree, branch).await?;
+    let count = unpublished_commit_count(worktree, branch).await?;
     let lease = format!("--force-with-lease=refs/heads/{branch}");
     run_git(worktree, &["push", "-q", "-u", &lease, "--", "origin", &format!("refs/heads/{branch}:refs/heads/{branch}")]).await?;
-    Ok(())
+    Ok(count)
 }
 
 /// The revision arguments that select the commits a push to the branch `target` on `origin` would publish: those
@@ -1278,11 +1294,16 @@ async fn unpushed_revisions(worktree: &Path, target: &str) -> Result<Option<Vec<
 /// Number of commits a push to the branch `target` on `origin` would publish, see `unpushed_revisions`.
 pub async fn unpushed_commit_count(worktree: &Path, target: &str) -> Result<u32, String> {
     let Some(revisions) = unpushed_revisions(worktree, target).await? else { return Ok(0) };
+    commit_count(worktree, &revisions.iter().map(String::as_str).collect::<Vec<_>>()).await
+}
+
+/// Number of commits the revision arguments `revisions` of `git rev-list` select, e.g. `["a..b"]`.
+pub async fn commit_count(repo: &Path, revisions: &[&str]) -> Result<u32, String> {
     let mut args = vec!["rev-list", "--count"];
-    args.extend(revisions.iter().map(String::as_str));
+    args.extend(revisions);
     args.push("--");
-    let output = run_git(worktree, &args).await?;
-    output.trim().parse().map_err(|error| format!("failed to count unpushed commits: {error}"))
+    let output = run_git(repo, &args).await?;
+    output.trim().parse().map_err(|error| format!("failed to count commits: {error}"))
 }
 
 /// The commits a push to the branch `target` on `origin` would publish, newest first, see `unpushed_revisions`.
@@ -2580,9 +2601,10 @@ mod tests {
         git(&repo, &["branch", "loose"]).await;
         let elsewhere = commit_on_origin_develop(origin.path(), "two\n").await;
 
-        assert!(fast_forward_branch(&repo, "develop").await.unwrap());
+        assert_eq!(fast_forward_branch(&repo, "develop").await.unwrap(), 1);
 
         assert_eq!(run_git(&repo, &["rev-parse", "develop"]).await.unwrap(), elsewhere);
+        assert_eq!(fast_forward_branch(&repo, "develop").await.unwrap(), 0);
         assert_eq!(fast_forward_branch(&repo, "loose").await.unwrap_err(), "failed to update loose: it has no upstream");
     }
 
@@ -2598,7 +2620,7 @@ mod tests {
         let local = run_git(&repo, &["rev-parse", "develop"]).await.unwrap();
         git(&repo, &["checkout", "-q", "--detach"]).await;
 
-        assert!(!fast_forward_branch(&repo, "develop").await.unwrap());
+        assert_eq!(fast_forward_branch(&repo, "develop").await.unwrap(), 0);
         assert_eq!(run_git(&repo, &["rev-parse", "develop"]).await.unwrap(), local);
 
         let elsewhere = commit_on_origin_develop(origin.path(), "two\n").await;
@@ -2622,7 +2644,7 @@ mod tests {
         std::fs::write(other.join("other.txt"), "uncommitted\n").unwrap();
         let elsewhere = commit_on_origin_develop(origin.path(), "two\n").await;
 
-        assert!(fast_forward_branch(&repo, "develop").await.unwrap());
+        assert_eq!(fast_forward_branch(&repo, "develop").await.unwrap(), 1);
 
         assert_eq!(run_git(&other, &["rev-parse", "HEAD"]).await.unwrap(), elsewhere);
         assert_eq!(std::fs::read_to_string(other.join("tracked.txt")).unwrap(), "two\n");
@@ -2649,7 +2671,7 @@ mod tests {
         commit_files(&repo, &["new.txt".into()], "session commit").await.unwrap();
 
         rename_branch(&repo, "work", "fix/general/work").await.unwrap();
-        push_local_branch(&repo, "fix/general/work").await.unwrap();
+        assert_eq!(push_local_branch(&repo, "fix/general/work").await.unwrap(), 0);
 
         assert!(local_branch_exists(&repo, "fix/general/work").await && !local_branch_exists(&repo, "work").await);
         assert_eq!(run_git(origin.path(), &["rev-parse", "fix/general/work"]).await.unwrap(), run_git(&repo, &["rev-parse", "fix/general/work"]).await.unwrap());
@@ -2679,7 +2701,7 @@ mod tests {
         git(&repo, &["fetch", "-q", "origin"]).await;
         assert!(push_local_branch(&repo, "work").await.is_err());
 
-        force_push_local_branch(&repo, "work").await.unwrap();
+        assert_eq!(force_push_local_branch(&repo, "work").await.unwrap(), 0);
         assert_eq!(run_git(origin.path(), &["rev-parse", "work"]).await.unwrap(), run_git(&repo, &["rev-parse", "work"]).await.unwrap());
 
         // Origin moved the branch again since the last fetch: the lease refuses to drop what was never fetched here.

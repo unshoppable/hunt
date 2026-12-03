@@ -1,3 +1,9 @@
+## 0.178.0 (2026-12-03)
+
+### 🚀 Features
+
+- **client:** say how many commits a pull or push of a branch moved ([6940976a](https://github.com/unshoppable/hunt/commit/6940976a))
+
 ## 0.177.0 (2026-12-03)
 
 ### 🚀 Features

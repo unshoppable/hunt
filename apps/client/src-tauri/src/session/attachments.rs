@@ -1,7 +1,7 @@
-//! Files and folders a prompt attaches that are not images (spreadsheets, PDFs, logs, a folder of exports): copied into
-//! `.hunt/attachments/` of the session's worktree, where the agent reads them by the path the prompt names. The file
-//! sync leaves `.hunt/` out, so a remote session's VM gets the attachments a prompt names just before the prompt
-//! (`named_in`).
+//! Files and folders a prompt of a remote session attaches that are not images (spreadsheets, PDFs, logs, a folder of
+//! exports): copied into `.hunt/attachments/` of the session's worktree, because the session's VM does not see this
+//! Mac's disk. The file sync leaves `.hunt/` out, so the VM gets the attachments a prompt names just before the prompt
+//! (`named_in`). A local session reads a dropped path where it is and copies nothing.
 
 use std::path::{Path, PathBuf};
 

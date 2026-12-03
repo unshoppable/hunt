@@ -204,7 +204,7 @@ export function PromptInput({
         return;
       }
       void onAttachFiles(others).then(
-        (paths) => (paths.length ? addFileReferences(paths) : setDropError("Nothing was attached: a dropped folder holds no files.")),
+        (paths) => (paths.length ? addFileReferences(paths) : setDropError("Nothing was attached: the dropped path is missing or a folder without files.")),
         (error: unknown) => setDropError(String(error)),
       );
     },

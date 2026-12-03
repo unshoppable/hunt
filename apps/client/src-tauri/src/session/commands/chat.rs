@@ -205,14 +205,17 @@ pub fn attachable_paths(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|path| Path::new(path).exists()).collect()
 }
 
-/// Copies the dropped files and folders among `paths` into the worktree of `id` (`attachments::attach`) and returns
-/// the absolute paths the agent knows them by, on its VM for a remote session.
+/// The absolute paths the agent of session `id` reads the dropped files and folders among `paths` by. A local session
+/// reads them where they are, so the prompt names the path that was dropped; a remote session's VM does not see this
+/// Mac's disk, so they are copied into the worktree (`attachments::attach`) and named by their path on the VM.
 #[tauri::command]
 pub fn attach_files(app: AppHandle, id: Uuid, paths: Vec<String>) -> Result<Vec<String>, String> {
     let record = worktree_session(&app, id)?;
+    let Some(host) = &record.remote else {
+        return Ok(paths.into_iter().filter(|path| Path::new(path).exists()).collect());
+    };
     let attached = attachments::attach(&record.worktree_path, &paths)?;
-    let root = record.remote.as_ref().map_or(&record.worktree_path, |host| &host.worktree_path);
-    Ok(attached.iter().map(|path| root.join(path).display().to_string()).collect())
+    Ok(attached.iter().map(|path| host.worktree_path.join(path).display().to_string()).collect())
 }
 
 /// Every notification of a running session so far, for rebuilding its chat in the UI.

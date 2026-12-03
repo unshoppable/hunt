@@ -31,7 +31,7 @@ export const KEYMAP_COMMANDS = [
   },
   { id: "session.next", label: "Next session", group: "Sessions", scope: "app", defaults: ["Ctrl+Tab"] },
   { id: "session.previous", label: "Previous session", group: "Sessions", scope: "app", defaults: ["Ctrl+Shift+Tab"] },
-  { id: "session.remove", label: "Remove the selected session", group: "Sessions", scope: "sidebar", defaults: ["Meta+w"], note: "while the focus is in the sidebar" },
+  { id: "session.remove", label: "Remove the selected session", group: "Sessions", scope: "sidebar", defaults: ["Meta+w"], note: "while the sidebar or the chat has the focus" },
   { id: "chat.interrupt", label: "Interrupt the agent's turn", group: "Chat", scope: "app", defaults: ["Escape"] },
   { id: "chat.toggleVerbose", label: "Toggle verbose tool output", group: "Chat", scope: "app", defaults: ["Ctrl+o"] },
   { id: "chat.cycleMode", label: "Cycle the permission mode", group: "Chat", scope: "app", defaults: ["Shift+Tab"] },

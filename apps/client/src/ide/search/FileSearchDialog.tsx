@@ -33,10 +33,8 @@ import type { WorkspaceSymbol } from "../lsp/lsp-protocol.utils";
 import { workspaceFor } from "../documents/documents.service";
 import { attachSelectionAgent } from "../selection/selection-agent.monaco";
 import { MARKING_SELECTION_SOURCE } from "../selection/selection-ask-button.monaco";
+import { nextDoubleShift, type DoubleShiftInput, type DoubleShiftState } from "./double-shift.utils";
 import { declarationQuery, declarationsOf, isSymbolQuery, mentionQuery, mergeResults, rankSymbols, resultGroup, workspaceSymbolsIn, type SearchResult, type SymbolCandidate, type SymbolMatch } from "./symbol-search.utils";
-
-/** Timeout for the second Shift press of "double shift", and the interval of a second press when Shift stays down. */
-const DOUBLE_SHIFT_MS = 400;
 
 const MIN_SIZE = { width: 520, height: 240 };
 /** The largest share of the window's width and height the dialog may take. */
@@ -70,7 +68,7 @@ async function findSymbols(sessionId: string, worktreePath: string, text: string
 }
 
 /**
- * Calls `onTrigger` for the keymap's "Go to file" (⌘P by default) and for double shift (two plain Shift presses within 400 ms with nothing in between),
+ * Calls `onTrigger` for the keymap's "Go to file" (⌘P by default) and for double shift (see double-shift.utils.ts),
  * like WebStorm's "Go to File" and "Search Everywhere".
  */
 export function useFileSearchShortcut(onTrigger: () => void) {
@@ -78,28 +76,40 @@ export function useFileSearchShortcut(onTrigger: () => void) {
   triggerRef.current = onTrigger;
 
   useEffect(() => {
-    let lastShiftAt = 0;
+    let doubleShift: DoubleShiftState = null;
+    function feed(input: DoubleShiftInput) {
+      const next = nextDoubleShift(doubleShift, input);
+      doubleShift = next.state;
+      if (next.isTriggered) {
+        triggerRef.current();
+      }
+    }
+    const reset = () => feed({ type: "other" });
     function onKeyDown(event: KeyboardEvent) {
-      if (event.repeat) return;
-      if (event.key === "Shift" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        const now = performance.now();
-        if (now - lastShiftAt < DOUBLE_SHIFT_MS) {
-          lastShiftAt = 0;
-          triggerRef.current();
-        } else {
-          lastShiftAt = now;
-        }
+      if (event.key === "Shift" && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        feed({ type: "shiftDown", code: event.code, at: performance.now() });
         return;
       }
-      lastShiftAt = 0;
-      if (isShortcut(event, "editor.goToFile")) {
+      reset();
+      if (!event.repeat && isShortcut(event, "editor.goToFile")) {
         event.preventDefault();
         event.stopPropagation();
         triggerRef.current();
       }
     }
+    function onKeyUp(event: KeyboardEvent) {
+      feed(event.key === "Shift" ? { type: "shiftUp", code: event.code, at: performance.now() } : { type: "other" });
+    }
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("pointerdown", reset, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("pointerdown", reset, true);
+      window.removeEventListener("blur", reset);
+    };
   }, []);
 }
 

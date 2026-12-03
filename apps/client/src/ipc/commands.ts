@@ -355,9 +355,9 @@ export const commands = {
   /** The files and folders among `paths` (e.g. dropped into the start view), in the given order; paths that do not exist are left out. */
   attachablePaths: (paths: string[]) => invoke<string[]>("attachable_paths", { paths }),
   /**
-   * Copies the dropped files and folders among `paths` that the prompt of session `id` attaches into its worktree's
-   * `.hunt/attachments/` and resolves with the absolute paths the agent reads them from (on its VM for a remote session);
-   * a folder without a file is left out.
+   * Resolves with the absolute paths the agent of session `id` reads the dropped files and folders among `paths` by:
+   * the dropped paths themselves for a local session, and for a remote session the paths on its VM of the copies in
+   * its worktree's `.hunt/attachments/`, where a folder without a file is left out.
    */
   attachFiles: (id: string, paths: string[]) => invoke<string[]>("attach_files", { id, paths }),
   openWorktreeInWebstorm: (id: string) => invoke<void>("open_worktree_in_webstorm", { id }),

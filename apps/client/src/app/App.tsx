@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useHuntStore } from "../sessions/hunt.store";
-import { SessionSidebar } from "../sessions/SessionSidebar";
+import { SESSION_AREA_ATTRIBUTE, SessionSidebar } from "../sessions/SessionSidebar";
 import { NewSessionView } from "../sessions/NewSessionView";
 import { useStartRepoPath } from "../sessions/start-repo-path.hook";
 import { useShowSessionRequests } from "../sessions/show-session.hook";
@@ -189,6 +189,16 @@ export function App() {
     }
   });
 
+  // A popup left open ends with the session it searched, so it does not come back once the next one has a worktree.
+  const closeFileSearch = fileSearch.close;
+  const closeFindInFiles = findInFiles.close;
+  useEffect(() => {
+    if (!canSearchFiles) {
+      closeFileSearch();
+      closeFindInFiles();
+    }
+  }, [canSearchFiles, closeFileSearch, closeFindInFiles]);
+
   usePaneStyles();
   useSettingsSync();
   useAgentPreferencesSync();
@@ -290,7 +300,7 @@ export function App() {
         >
           {isChatCollapsed ? <PaneRail headerClassName="border-b border-(--line)">{chatToggle}</PaneRail> : null}
           {/* `data-leading` marks the chat while only the session rail is left of it, so its header clears the traffic lights. */}
-          <section data-leading={isSessionsCollapsed || undefined} className={isChatCollapsed ? "hidden" : "relative flex min-w-0 flex-1 animate-pane-in flex-col"}>
+          <section {...{ [SESSION_AREA_ATTRIBUTE]: "" }} data-leading={isSessionsCollapsed || undefined} className={isChatCollapsed ? "hidden" : "relative flex min-w-0 flex-1 animate-pane-in flex-col"}>
             {/* Without an open session the chat pane shows the start view, so the first prompt or the choice of a repository creates a session right away. */}
             {activeSessionId && !draft ? (
               <ChatPanel sessionId={activeSessionId} />

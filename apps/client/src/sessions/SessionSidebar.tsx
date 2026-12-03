@@ -33,6 +33,13 @@ import { useShortcutLabel } from "../ui/shortcut-label.hook";
 /** The keymap commands that step through the visible sessions. */
 const SESSION_CYCLE_COMMANDS = ["session.next", "session.previous"] as const;
 
+/** Marks the panes whose ⌘W removes the selected session: the sidebar and the chat. */
+export const SESSION_AREA_ATTRIBUTE = "data-session-area";
+
+function isInSessionArea(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(`[${SESSION_AREA_ATTRIBUTE}]`));
+}
+
 /** The session list; `collapseToggle` sits beside the search field. */
 export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }) {
   const fileIconUrl = useFileIconUrl();
@@ -52,7 +59,6 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
   const [isRefreshingRemote, setIsRefreshingRemote] = useState(false);
   const syncRemoteSessions = useHuntStore((state) => state.syncRemoteSessions);
   const canSyncRemote = useSettingsStore((state) => configuredVmSettings(state.remote) !== null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const rows = useMemo(() => filterSessionRows(groupSessions(sessions), query), [sessions, query]);
   const marks = useMemo(() => sessionMarks(sessions), [sessions]);
@@ -174,13 +180,20 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // ⌘W (keymap default) while the focus is inside the sidebar removes the selected session. Runs in the capture phase
-  // and stops the event so the editor's own binding of the same key (close tab) does not fire for the same key press.
+  // ⌘W (keymap default) removes the selected session while the sidebar or the chat has the keys: the focus is inside
+  // one of them, or nothing has the focus and the last click went there (WebKit does not focus a clicked button). Runs
+  // in the capture phase and stops the event so the editor's own binding of the same key (close tab) does not fire for
+  // the same key press.
   useEffect(() => {
+    let wasLastClickInSessionArea = false;
+    function onPointerDown(event: PointerEvent) {
+      wasLastClickInSessionArea = isInSessionArea(event.target);
+    }
     function onKeyDown(event: KeyboardEvent) {
       if (!isShortcut(event, "session.remove")) return;
       const active = document.activeElement;
-      if (!active || !rootRef.current?.contains(active)) return;
+      const hasKeys = active && active !== document.body ? isInSessionArea(active) : wasLastClickInSessionArea;
+      if (!hasKeys) return;
       const { activeSessionId, sessions, draft } = useHuntStore.getState();
       const row = draft ? null : groupSessions(sessions).find(({ session }) => session.id === activeSessionId);
       if (!row) return;
@@ -188,12 +201,16 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
       event.stopImmediatePropagation();
       removeSessionRef.current(row.session, row.isSubChat);
     }
+    window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
   }, []);
 
   return (
-    <div ref={rootRef} className="flex min-w-0 flex-1 flex-col bg-(--sidebar-bg)">
+    <div {...{ [SESSION_AREA_ATTRIBUTE]: "" }} className="flex min-w-0 flex-1 flex-col bg-(--sidebar-bg)">
       {/* The macOS traffic lights sit in this row (see tauri.conf.json), so it starts further right and drags the window. */}
       <div data-tauri-drag-region="" className={`${HEADER_BAR} justify-between pr-3 pl-23`}>
         <AccountSwitcher />
@@ -266,6 +283,8 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
           const step = session.mode === "swf" && session.remote ? sessionStepLabel(session.remote.agent, pipelineAgentOf(pipelines[session.id])) : null;
           // The repository heads its group of sessions: a heading before the first row of every repository.
           const startsGroup = !isSubChat && (index === 0 || rows[index - 1].repository !== repository);
+          // A rail below the mark of their session runs along its sub sessions, brighter beside the active one.
+          const railEnds = `${rows[index - 1]?.isSubChat ? "-top-0.5" : "top-0.5 rounded-t-full"} ${rows[index + 1]?.isSubChat ? "bottom-0" : "bottom-0.5 rounded-b-full"}`;
           return (
             <Fragment key={session.id}>
               {startsGroup ? (
@@ -277,7 +296,9 @@ export function SessionSidebar({ collapseToggle }: { collapseToggle: ReactNode }
                   <span className="truncate">{repository || "No repository"}</span>
                 </li>
               ) : null}
-              <li data-active={isActive || undefined}>
+              <li data-active={isActive || undefined} className="relative">
+                {isSubChat ? <span aria-hidden="true" className={`pointer-events-none absolute left-[18px] w-0.5 bg-neutral-600 ${railEnds}`} /> : null}
+                {isSubChat && isActive ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[18px] w-0.5 rounded-full bg-blue-400" /> : null}
                 <button
                   type="button"
                   onClick={() => void selectSession(session.id)}

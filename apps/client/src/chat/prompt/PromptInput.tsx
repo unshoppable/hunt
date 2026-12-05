@@ -343,6 +343,30 @@ export function PromptInput({
     );
   }
 
+  /**
+   * Attaches the image files a paste named that gave the page no text: for a copied file, such as the screenshot a
+   * capture tool leaves on the clipboard, the webview hides the path from the paste event and writes it into the box
+   * itself. The pasted text reaches from `start` to `tailLength` characters before the end; it is taken out again when
+   * it consists of paths of image files.
+   */
+  function attachPastedFilePaths(start: number, tailLength: number) {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const inserted = textarea.value.slice(start, textarea.value.length - tailLength);
+    const paths = pastedPaths(inserted);
+    if (!paths.length) return;
+    void ipcCommands.imageFiles(paths).then(
+      (images) => {
+        if (images.length !== paths.length || textarea.value.slice(start, start + inserted.length) !== inserted) return;
+        textarea.focus();
+        textarea.setSelectionRange(start, start + inserted.length);
+        document.execCommand("delete");
+        addAttachments(images);
+      },
+      () => {},
+    );
+  }
+
   /** Inserts `pasted` at the caret as the paste itself would have; the browser's undo takes it back whole. */
   function insertPastedText(pasted: string) {
     textareaRef.current?.focus();
@@ -358,7 +382,11 @@ export function PromptInput({
     if (language === null) {
       const pasted = event.clipboardData.getData("text/plain");
       const paths = pastedPaths(pasted);
-      if (!paths.length) return;
+      if (!paths.length) {
+        const { value, selectionStart, selectionEnd } = event.currentTarget;
+        window.setTimeout(() => attachPastedFilePaths(selectionStart, value.length - selectionEnd), 0);
+        return;
+      }
       event.preventDefault();
       pasteImagePaths(pasted, paths);
       return;

@@ -47,7 +47,12 @@ export function pathMentions(text: string): PathMention[] {
  */
 export function attachMentionedImages(text: string, mentions: PathMention[], found: Screenshot[], attached: Screenshot[]): { text: string; images: Screenshot[] } {
   const foundByPath = new Map(found.map((image) => [image.path, image]));
-  const named = mentions.filter((mention) => foundByPath.has(mention.path)).sort((a, b) => a.start - b.start || b.end - a.end);
+  const named = mentions
+    .flatMap((mention) => {
+      const image = foundByPath.get(mention.path);
+      return image ? [{ ...mention, image }] : [];
+    })
+    .sort((a, b) => a.start - b.start || b.end - a.end);
   const images = [...attached];
   let result = "";
   let position = 0;
@@ -57,7 +62,7 @@ export function attachMentionedImages(text: string, mentions: PathMention[], fou
     const [start, end] = isQuoted ? [mention.start - 1, mention.end + 1] : [mention.start, mention.end];
     let index = images.findIndex((image) => image.path === mention.path);
     if (index < 0) {
-      index = images.push(foundByPath.get(mention.path)!) - 1;
+      index = images.push(mention.image) - 1;
     }
     result += text.slice(position, start) + imageReference(index + 1);
     position = end;

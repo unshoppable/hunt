@@ -1,3 +1,9 @@
+## 0.178.3 (2026-12-05)
+
+### 🩹 Fixes
+
+- **client:** attach a copied image file that is pasted into the prompt ([ea2766c7](https://github.com/unshoppable/hunt/commit/ea2766c7))
+
 ## 0.178.2 (2026-12-05)
 
 ### 🩹 Fixes

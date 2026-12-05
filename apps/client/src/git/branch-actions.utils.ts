@@ -4,7 +4,7 @@ import type { GitMenuEntry } from "./GitMenu";
 /** The session's own local branch and the branch on `origin` a push of it lands on. */
 export type PushRoute = { branch: string; target: string };
 
-export type BranchActionKind = "checkout" | "rebase" | "merge" | "compare" | "update" | "pull" | "forcePull" | "fetch" | "push" | "pushBranch" | "forcePushBranch" | "retarget" | "rename" | "delete" | "deleteRemote";
+export type BranchActionKind = "checkout" | "rebase" | "merge" | "compare" | "update" | "pull" | "forcePull" | "fetch" | "push" | "pushBranch" | "forcePushBranch" | "changeUpstream" | "retarget" | "rename" | "delete" | "deleteRemote";
 
 /** One entry of a branch's context menu. */
 export type BranchAction = GitMenuEntry<BranchActionKind>;
@@ -37,6 +37,7 @@ export const BUSY_LABELS: Record<BranchActionKind, string> = {
   push: "Pushing…",
   pushBranch: "Pushing…",
   forcePushBranch: "Pushing…",
+  changeUpstream: "Changing the upstream…",
   retarget: "Changing the push target…",
   rename: "Renaming…",
   delete: "Deleting…",
@@ -53,7 +54,7 @@ export function originBranchName(remoteBranch: string): string | null {
  * the checked-out branch onto it or merge it in, compare the session's changelist with it (on the checked-out branch: with a branch to pick), update or fetch it, push, rename and delete it. Hunt pushes the session's branch onto the branch it tracks on origin, so its Push and Update
  * name that branch and it alone can change the target; another local branch is pushed under its own name (force
  * pushed when origin has commits it lacks), pulled from its upstream by a fast-forward or force pulled, which resets
- * it to the upstream. A tag has no menu.
+ * it to the upstream, and can take another branch of origin as its upstream. A tag has no menu.
  */
 export function branchActions(ref: GitRef, { head, pushes, isRemoteSession, isPollerSession, checkoutBlocked, compareBlocked }: BranchContext): BranchAction[] {
   if (ref.kind === "tag") return [];
@@ -90,6 +91,7 @@ export function branchActions(ref: GitRef, { head, pushes, isRemoteSession, isPo
     actions.push(entry("forcePull", ref.upstream ? `Force pull from '${ref.upstream}'` : "Force pull", noUpstream, { isDanger: true }));
     actions.push(entry("pushBranch", `Push to 'origin/${ref.name}'`));
     actions.push(entry("forcePushBranch", `Force push to 'origin/${ref.name}'`, null, { isDanger: true }));
+    actions.push(entry("changeUpstream", "Change upstream…"));
   }
   actions.push(entry("rename", "Rename…", isSessionBranch && isRemoteSession ? "The session's VM has the branch under this name" : null, { startsGroup: true }));
   actions.push(entry("delete", "Delete", isHead ? "The branch is checked out" : ref.worktreePath ? `The branch is checked out in ${ref.worktreePath}` : null, { isDanger: true }));

@@ -234,6 +234,59 @@ export function PushTargetDialog({
   );
 }
 
+/**
+ * Lets the user pick, among the fetched branches of `origin` (`candidates`, without the `origin/` prefix), the upstream
+ * of the local branch `branch`, which its pull comes from; `current` is the upstream so far (`origin/master`), `null`
+ * without one. A double click, Enter or "Change" applies the selection. It shares the remembered size of the push
+ * target dialog, which lists branches the same way.
+ */
+export function UpstreamDialog({ scope, branch, current, candidates, onClose, onChanged }: { scope: GitScope; branch: string; current: string | null; candidates: string[]; onClose: () => void; onChanged: () => void }) {
+  const currentTarget = current?.startsWith("origin/") ? current.slice("origin/".length) : null;
+  const picker = useBranchChoice(candidates, currentTarget ?? branch);
+  const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const dialog = useDialogSize("pushTarget", { min: PUSH_TARGET_MIN_SIZE, fillsHeight: true });
+  const canSubmit = !!picker.selected && picker.selected !== currentTarget && !isBusy;
+
+  async function submit(target = picker.selected) {
+    if (!target || target === currentTarget || isBusy) return;
+    setIsBusy(true);
+    setError(null);
+    try {
+      await commands.gitSetUpstream(scope, branch, target);
+      reportSuccess(`${branch} now pulls from origin/${target}`);
+      onChanged();
+      onClose();
+    } catch (reason) {
+      setError(String(reason));
+      setIsBusy(false);
+    }
+  }
+
+  return (
+    <Modal label="Change upstream" onClose={onClose} isCloseable={!isBusy} className="bg-(--surface-chat) p-4" style={dialog.style} resize={dialog.resize}>
+      <h2 className="mb-1 text-base font-semibold">Change upstream</h2>
+      <p className="mb-3 text-[13px] text-neutral-400">
+        A pull of <span className="font-mono text-neutral-300">{branch}</span> comes from this branch of origin; a push still lands on <span className="font-mono text-neutral-300">origin/{branch}</span> and makes that the
+        upstream again. Currently {current ? <span className="font-mono text-neutral-300">{current}</span> : "none"}.
+      </p>
+      <BranchChoiceList label="Branch on origin" choice={picker} onSubmit={(candidate) => void submit(candidate)}>
+        {picker.matches.length === 0 ? <li className="px-2 py-0.5 text-neutral-500">No fetched branch of origin matches.</li> : null}
+      </BranchChoiceList>
+      {error ? <p className="mt-3 text-[13px] text-red-400">{error}</p> : null}
+      <div className="mt-auto flex justify-end gap-2 pt-3">
+        <button type="button" onClick={onClose} disabled={isBusy} className={GHOST_BUTTON_MD}>
+          Cancel
+        </button>
+        <button type="button" onClick={() => void submit()} disabled={!canSubmit} className={PRIMARY_BUTTON_MD}>
+          {isBusy ? <Spinner className="size-3.5 shrink-0" /> : null}
+          {isBusy ? "Changing…" : "Change"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /** Asks for the new name of the branch `branch` and renames it. Dragging an edge resizes the dialog. */
 export function RenameBranchDialog({ scope, branch, onClose, onRenamed }: { scope: GitScope; branch: string; onClose: () => void; onRenamed: (newName: string) => void }) {
   const dialog = useDialogSize("renameBranch");

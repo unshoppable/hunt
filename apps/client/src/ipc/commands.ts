@@ -67,6 +67,8 @@ export const commands = {
   gitPushLocalBranch: (scope: GitScope, branch: string) => invoke<number>("git_push_local_branch", { scope, branch }),
   /** Force pushes a local branch other than the session's to `origin`; the commits `origin` has that it lacks are dropped, unless `origin` moved since the last fetch. */
   gitForcePushLocalBranch: (scope: GitScope, branch: string) => invoke<number>("git_force_push_local_branch", { scope, branch }),
+  /** Makes `target` on `origin`, fetched first, the upstream a local branch other than a session's is pulled from. */
+  gitSetUpstream: (scope: GitScope, branch: string, target: string) => invoke<void>("git_set_upstream", { scope, branch, target }),
   /** Renames a local branch; the sessions on it follow, a remote one refuses. */
   gitRenameBranch: (scope: GitScope, branch: string, newName: string) => invoke<void>("git_rename_branch", { scope, branch, newName }),
   /** Makes `target` on `origin` the branch a push of the session lands on, here and on the session's VM; a poller session refuses. */

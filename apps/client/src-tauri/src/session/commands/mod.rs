@@ -162,6 +162,7 @@ command_handler![
     git::git_force_pull_branch,
     git::git_push_local_branch,
     git::git_force_push_local_branch,
+    git::git_set_upstream,
     git::git_rename_branch,
     git::set_push_target,
     git::set_diff_base,

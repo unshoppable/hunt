@@ -43,10 +43,11 @@ describe("branchActions", () => {
       "Force pull from 'origin/master'",
       "Push to 'origin/master'",
       "Force push to 'origin/master'",
+      "Change upstream…",
       "Rename…",
       "Delete",
     ]);
-    expect(actions.map((action) => action.kind)).toEqual(["checkout", "rebase", "merge", "compare", "pull", "forcePull", "pushBranch", "forcePushBranch", "rename", "delete"]);
+    expect(actions.map((action) => action.kind)).toEqual(["checkout", "rebase", "merge", "compare", "pull", "forcePull", "pushBranch", "forcePushBranch", "changeUpstream", "rename", "delete"]);
     expect(actions.filter((action) => action.startsGroup).map((action) => action.kind)).toEqual(["rebase", "pull", "rename"]);
     expect(actions.filter((action) => action.isDanger).map((action) => action.kind)).toEqual(["forcePull", "forcePushBranch", "delete"]);
   });

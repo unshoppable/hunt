@@ -319,6 +319,21 @@ pub async fn git_force_push_local_branch(app: AppHandle, scope: GitScope, branch
     git::force_push_local_branch(&directory, &branch).await
 }
 
+/// Makes the branch `target` on `origin`, fetched now, the upstream of the local branch `branch`, another one than a
+/// session's: a pull of it then comes from there. The branch of a session refuses, since its upstream is the branch
+/// the session pushes to (`set_push_target`).
+#[tauri::command]
+pub async fn git_set_upstream(app: AppHandle, scope: GitScope, branch: String, target: String) -> Result<(), String> {
+    let (directory, _) = git_scope(&app, &scope).await?;
+    if session_of_branch(&app, &directory, &branch).await?.is_some() {
+        return Err(format!("failed to change the upstream of {branch}: a session pushes it; change the session's push target instead"));
+    }
+    if !git::fetch_branch(&directory, &target).await? {
+        return Err(format!("failed to change the upstream of {branch}: origin has no branch {target}"));
+    }
+    git::set_origin_upstream(&directory, &branch, &target).await
+}
+
 /// Renames the local branch `branch` to `new_name`. The records of the sessions of the repository on that branch and
 /// their sub chats follow; a remote session refuses, since its VM has the branch under that name.
 #[tauri::command]

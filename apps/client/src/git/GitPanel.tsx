@@ -18,7 +18,7 @@ import { useLoad } from "../ui/load.hook";
 import { errorText } from "../ui/error-text.utils";
 import { BUSY_LABELS, branchActions, localBranchesWithoutOrigin, originBranchName, type BranchAction } from "./branch-actions.utils";
 import { refsByAuthors } from "./ref-authors.utils";
-import { CompareBranchDialog, PushTargetDialog, RenameBranchDialog } from "./BranchDialogs";
+import { CompareBranchDialog, PushTargetDialog, RenameBranchDialog, UpstreamDialog } from "./BranchDialogs";
 import { CommitFiles } from "./CommitFiles";
 import { CommitLog } from "./CommitLog";
 import { GitMenu, type GitMenuEntry } from "./GitMenu";
@@ -126,6 +126,8 @@ export function GitPanel({ scope }: { scope: GitScope }) {
   const [resetTarget, setResetTarget] = useState<Commit | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [isRetargeting, setIsRetargeting] = useState(false);
+  /** The local branch whose upstream the upstream dialog changes; `null` while the dialog is closed. */
+  const [upstreamBranch, setUpstreamBranch] = useState<GitRef | null>(null);
   /** Whether the dialog that picks the branch to compare the session with is open. */
   const [isPickingCompareTarget, setIsPickingCompareTarget] = useState(false);
   /** What the running branch action is, shown in the branch tree's header; `null` while none runs. */
@@ -302,6 +304,10 @@ export function GitPanel({ scope }: { scope: GitScope }) {
     }
     if (action.kind === "retarget") {
       setIsRetargeting(true);
+      return;
+    }
+    if (action.kind === "changeUpstream") {
+      setUpstreamBranch(ref);
       return;
     }
     if (action.kind === "compare") {
@@ -544,6 +550,9 @@ export function GitPanel({ scope }: { scope: GitScope }) {
       {isRetargeting && pushes && sessionId ? (
         <PushTargetDialog sessionId={sessionId} branch={pushes.branch} current={pushes.target} candidates={originBranches} onClose={() => setIsRetargeting(false)} onChanged={refresh} />
       ) : null}
+      {upstreamBranch ? (
+        <UpstreamDialog scope={scope} branch={upstreamBranch.name} current={upstreamBranch.upstream ?? null} candidates={originBranches} onClose={() => setUpstreamBranch(null)} onChanged={refresh} />
+      ) : null}
     </PersistentGroup>
   );
 }
@@ -607,6 +616,7 @@ async function performAction(scope: GitScope, ref: GitRef, action: BranchAction)
     }
     case "rename":
     case "retarget":
+    case "changeUpstream":
     case "compare":
       return null;
   }

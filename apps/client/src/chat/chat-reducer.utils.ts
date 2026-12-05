@@ -2,6 +2,7 @@ import type { ContentBlock, SessionNotification, SubagentUpdate, ToolCall, ToolC
 import type { ChatItem, HuntChunkMeta, HuntSubagentMeta, SubagentChat, ToolCallView } from "./chat.types";
 import type { SessionChat } from "./chat.store-slice";
 import { imageDataUrl, imagePlaceholder } from "./image-data.utils";
+import { usableCommands } from "./prompt/slash-commands.utils";
 
 export function createEmptyChat(): SessionChat {
   return {
@@ -354,7 +355,7 @@ export function reduceChat(chat: SessionChat, notification: SessionNotification)
     case "plan":
       return { ...chat, plan: update.entries };
     case "available_commands_update":
-      return { ...chat, commands: update.availableCommands };
+      return { ...chat, commands: usableCommands(update.availableCommands) };
     case "current_mode_update":
       return { ...chat, modeId: update.currentModeId };
     case "config_option_update": {

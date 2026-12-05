@@ -10,6 +10,24 @@ export const MAX_SUGGESTIONS = 10;
 export const CLEAR_COMMAND: AvailableCommand = { name: "clear", description: "Clear the conversation and start over with an empty context" };
 
 /**
+ * The commands of `commands` a user of the chat can run. The agent also announces Claude Code's internal commands,
+ * named with a leading `__` (`__remote-workflow`, which only a session a server launched runs).
+ */
+export function usableCommands(commands: AvailableCommand[]): AvailableCommand[] {
+  return commands.filter((command) => !command.name.startsWith("__"));
+}
+
+/**
+ * Whether `text` is a command that runs only while no turn does, so a prompt sent during a turn waits for its end
+ * instead of going into it: `/clear`, which the chat runs itself, and `/remote-control`, which the agent answers
+ * without a turn and Claude Code, when the command reaches a running turn, rejects as not available.
+ */
+export function isIdleOnlyCommand(text: string): boolean {
+  const prompt = text.trim();
+  return prompt === "/clear" || /^\/remote-control(\s|$)/.test(prompt);
+}
+
+/**
  * The command query the prompt text holds, without the leading slash: the text starts with `/` and has no whitespace
  * yet, so the user is still naming the command. `null` for every other text.
  */

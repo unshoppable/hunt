@@ -398,6 +398,20 @@ describe("prompt queue", () => {
       first.finish("Cancelled");
       await firstSend;
     });
+
+    it("queues /remote-control instead of steering it", async () => {
+      useHuntStore.getState().applyUpdate(SESSION, steering);
+      const first = deferredTurn();
+      vi.mocked(invoke).mockReturnValueOnce(first.turn);
+
+      const firstSend = useHuntStore.getState().sendPrompt(SESSION, "one");
+      await useHuntStore.getState().sendPrompt(SESSION, "/remote-control");
+
+      expect(useHuntStore.getState().chats[SESSION].queue.map((prompt) => prompt.text)).toEqual(["/remote-control"]);
+      expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("steer_prompt", expect.anything());
+      first.finish("Cancelled");
+      await firstSend;
+    });
   });
 
   it("generates a diagram apart from the chat: the chat stays idle, a prompt runs meanwhile and a second click waits", async () => {

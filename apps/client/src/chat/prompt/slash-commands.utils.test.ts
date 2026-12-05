@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AvailableCommand } from "@agentclientprotocol/sdk";
-import { matchCommands, slashQueryOf } from "./slash-commands.utils";
+import { isIdleOnlyCommand, matchCommands, slashQueryOf, usableCommands } from "./slash-commands.utils";
 
 const command = (name: string, description = ""): AvailableCommand => ({ name, description });
 
@@ -24,6 +24,22 @@ describe("slashQueryOf", () => {
     expect(slashQueryOf("/code-review high\n")).toBeNull();
     expect(slashQueryOf("clear")).toBeNull();
     expect(slashQueryOf("")).toBeNull();
+  });
+});
+
+describe("usableCommands", () => {
+  it("leaves out Claude Code's internal commands", () => {
+    expect(usableCommands([command("compact"), command("__remote-workflow"), command("remote-control")]).map((item) => item.name)).toEqual(["compact", "remote-control"]);
+  });
+});
+
+describe("isIdleOnlyCommand", () => {
+  it("holds for /clear and /remote-control with or without an argument", () => {
+    expect(["/clear", " /remote-control ", "/remote-control off", "/remote-control my session"].every(isIdleOnlyCommand)).toBe(true);
+  });
+
+  it("does not hold for other prompts", () => {
+    expect(["/compact", "/clear now", "/remote-controls", "run /remote-control", "hello"].some(isIdleOnlyCommand)).toBe(false);
   });
 });
 

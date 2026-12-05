@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{drop_pending_permissions, live_session, note_remote_activity, set_mode, worktree_file, worktree_session};
 use crate::agent::acp::steering::{self, SteerOutcome};
-use crate::agent::acp::{message_time, publish_update, token_usage, turn, LiveHandles, PermissionRegistry, SessionRegistry};
+use crate::agent::acp::{message_time, publish_update, remote_control, token_usage, turn, LiveHandles, PermissionRegistry, SessionRegistry};
 use crate::agent::claude_config::claude_dir;
 use crate::agent::{context_parts, declined_guardrails, loaded_context};
 use crate::platform::screenshots::{self, Screenshot};
@@ -130,8 +130,14 @@ async fn run_turn(
     turns.lock().unwrap().prompt_started();
     turn::report_turn(app, id, &history, &acp_session_id, true);
 
-    let request = PromptRequest::new(acp_session_id.clone(), blocks).meta(hidden_meta.clone());
-    let response = connection.send_request(request).block_task().await;
+    // The adapter refuses `/remote-control` while Claude works; the turn waits until the adapter takes the prompt.
+    let response = loop {
+        let request = PromptRequest::new(acp_session_id.clone(), blocks.clone()).meta(hidden_meta.clone());
+        match connection.send_request(request).block_task().await {
+            Err(error) if remote_control::is_refused_for_now(&error) => tokio::time::sleep(remote_control::RETRY_INTERVAL).await,
+            response => break response,
+        }
+    };
     turns.lock().unwrap().prompt_ended();
     turn::report_turn(app, id, &history, &acp_session_id, false);
     message_time::resolve(app.clone(), id, acp_session_id.to_string(), history.clone(), turn_start);

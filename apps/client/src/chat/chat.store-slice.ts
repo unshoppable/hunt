@@ -21,6 +21,7 @@ import { useAgentDefaultsStore } from "./agent-defaults.store";
 import { usePlanUsageStore } from "../accounts/plan-usage.store";
 import { useSettingsStore } from "../settings/settings.store";
 import { annotationScreenshots, promptSummary, promptWithAnnotations } from "./prompt/annotation-prompt.utils";
+import { isIdleOnlyCommand } from "./prompt/slash-commands.utils";
 
 export type SessionMode = { id: string; name: string; description?: string | null };
 
@@ -563,7 +564,7 @@ export function createChatSlice(set: HuntSet, get: HuntGet, turns: ChatTurns): C
 
     sendPrompt: async (id, text, images = []) => {
       dropUnreadLine(id);
-      if (steersPrompt(get().chats[id]) && !isClearPrompt(text) && (await steerPrompt(id, { text, images }))) return;
+      if (steersPrompt(get().chats[id]) && !isIdleOnlyCommand(text) && (await steerPrompt(id, { text, images }))) return;
       const chat = get().chats[id];
       const queued = { id: nextItemId(), text, images };
       // A running turn, a move or a starting agent (the session is loading or being created) gets the prompt once it ended.

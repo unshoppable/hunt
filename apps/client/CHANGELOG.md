@@ -1,3 +1,14 @@
+## 0.179.0 (2026-12-05)
+
+### 🚀 Features
+
+- **client:** change the upstream of a local branch from the branch menu ([a981253b](https://github.com/unshoppable/hunt/commit/a981253b))
+
+### 🩹 Fixes
+
+- **client:** keep the session's Chrome open when /clear restarts the agent ([18242220](https://github.com/unshoppable/hunt/commit/18242220))
+- **client:** run /remote-control once the turn ended instead of sending it into the turn ([ed49ac4e](https://github.com/unshoppable/hunt/commit/ed49ac4e))
+
 ## 0.178.3 (2026-12-05)
 
 ### 🩹 Fixes

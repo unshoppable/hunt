@@ -1,3 +1,9 @@
+## 0.178.2 (2026-12-05)
+
+### 🩹 Fixes
+
+- **client:** attach an image whose path the text of a prompt names ([9b6773f4](https://github.com/unshoppable/hunt/commit/9b6773f4))
+
 ## 0.178.1 (2026-12-03)
 
 ### 🩹 Fixes

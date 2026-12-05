@@ -244,7 +244,8 @@ pub async fn clear_session(
         None => remote::token_input("", None),
     };
     drop_pending_permissions(&permissions, id);
-    let finished = registry.live.lock().await.remove(&id).and_then(|mut live| live.shutdown());
+    // A restart leaves the session's Chrome open: the conversation starts over, the app the user looks at does not.
+    let finished = registry.live.lock().await.remove(&id).and_then(|mut live| live.restart());
     // The ended agent task clears the registries on its way out; the new agent registers only after that.
     if let Some(finished) = finished {
         let _ = finished.await;

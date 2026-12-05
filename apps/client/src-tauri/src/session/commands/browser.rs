@@ -1,6 +1,6 @@
 //! The commands of what shows a session's app: the session's Chrome on this Mac (`crate::agent::browser`), which the
 //! agent of a local session drives, and the remote desktop of a session VM (`crate::remote::desktop`), both closed in
-//! the background when the session's agent ends.
+//! the background when the session's agent ends; the Chrome stays open when the agent is only restarted (`/clear`).
 
 use std::path::PathBuf;
 
@@ -143,8 +143,8 @@ pub fn delete_screenshots(app: &AppHandle, id: Uuid) {
     }
 }
 
-/// Closes the Chrome of the session `id` in the background, once its agent or the session ends; its profile replaces
-/// the repository's.
+/// Closes the Chrome of the session `id` in the background, once its agent or the session ends (not when `/clear`
+/// restarts the agent); its profile replaces the repository's.
 pub fn close_browser(app: &AppHandle, id: Uuid) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move { app.state::<BrowserRegistry>().close(id).await });

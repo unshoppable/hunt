@@ -175,7 +175,10 @@ withdraws with `$/cancel_request` becomes `acp:permission-withdrawn`, which remo
 A prompt sent while a turn runs goes into that turn, as in Claude Code's terminal: the agent takes it in between the
 turn's tool calls (`_session/steering`, `agent/acp/steering.rs`, `steersPrompt` in `src/chat/chat.store-slice.ts`). It
 queues for the end of the turn instead while the agent starts, the session moves, Hunt runs a turn of its own or a
-prompt is queued already, for `/clear`, and with an agent or relay that cannot steer; ⌃↩ still stops the turn and sends the prompt at once.
+prompt is queued already, for `/clear` and `/remote-control`, and with an agent or relay that cannot steer; ⌃↩ still
+stops the turn and sends the prompt at once.
+The adapter answers `/remote-control` itself and refuses it while Claude works, also in a turn Claude Code runs on its
+own; `run_turn` sends it again every two seconds until the adapter takes it (`agent/acp/remote_control.rs`).
 A local agent starts with `CLAUDE_CODE_ENABLE_CFC=1`, so it drives the user's own Chrome through Claude in Chrome when
 the extension is installed and Claude Code runs with the login of `claude /login`; with another account picked in Hunt
 (`CLAUDE_CODE_OAUTH_TOKEN`), Claude Code leaves Claude in Chrome off.
@@ -220,7 +223,8 @@ and its screenshots as below, while its agent stays on the VM's Chromium (the *D
   profile`) in `<app data>/browser/sessions/<session id>`, without Chrome's locks and caches (the scripts and Cache
   storage of its service workers stay: without them the extensions' workers never start), so the sign-ins made in
   an earlier session of the repository are there. When the Chrome ends (its agent or session stops, Hunt quits, or the
-  user quits Chrome), its copy replaces the repository's profile; the session whose Chrome closed last wins. A Chrome
+  user quits Chrome), its copy replaces the repository's profile; `/clear` restarts the agent and leaves the Chrome
+  open (`LiveSession::restart`), and the new agent's Playwright MCP connects to it on the same port; the session whose Chrome closed last wins. A Chrome
   that outlives its Hunt process (a crash, a restart of `tauri dev`) keeps its sign-ins too: the next Hunt ends it at
   its start and lets its copy replace the repository's profile (`recover_leftovers`, skipping a Chrome another Hunt
   process runs), and "Browser" does the same for the session before it starts a new Chrome. Hunt is not attached to

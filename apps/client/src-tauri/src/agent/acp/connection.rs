@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::v1::{
@@ -55,6 +56,8 @@ pub struct LiveSession {
     pub turns: Arc<Mutex<TurnTracker>>,
     shutdown: Option<oneshot::Sender<()>>,
     finished: Option<oneshot::Receiver<()>>,
+    /// Set by `restart`: the ending agent task leaves the session's Chrome open for the agent that follows.
+    restarting: Arc<AtomicBool>,
 }
 
 /// Cloned handles of a running session, for use after the registry lock is released.
@@ -83,6 +86,13 @@ impl LiveSession {
             let _ = sender.send(());
         }
         self.finished.take()
+    }
+
+    /// Ends the connection like `shutdown` for an agent that is started again at once (`/clear`): the session's
+    /// Chrome stays open, and the new agent's Playwright MCP connects to it on the session's port.
+    pub fn restart(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.restarting.store(true, Ordering::Relaxed);
+        self.shutdown()
     }
 }
 
@@ -257,6 +267,8 @@ struct AgentTask {
     ready: ReadyHandoff,
     shutdown: oneshot::Receiver<()>,
     finished: oneshot::Sender<()>,
+    /// Whether the agent ends to be started again at once (`LiveSession::restart`).
+    restarting: Arc<AtomicBool>,
 }
 
 /// Records a notification in the session's history and forwards it to the UI.
@@ -388,6 +400,7 @@ pub async fn connect(
     };
     let history: Arc<Mutex<Vec<SessionNotification>>> = Arc::default();
     let turns: Arc<Mutex<TurnTracker>> = Arc::default();
+    let restarting: Arc<AtomicBool> = Arc::default();
     let system_prompt = system_prompt_append(&app, hunt_session_id, context_prompt, worktree.as_deref());
     let task = AgentTask {
         app: app.clone(),
@@ -403,6 +416,7 @@ pub async fn connect(
         ready,
         shutdown: shutdown_receiver,
         finished: finished_sender,
+        restarting: restarting.clone(),
     };
     tauri::async_runtime::spawn(run_agent_task(agent, task));
 
@@ -417,7 +431,7 @@ pub async fn connect(
         publish_update(&app, hunt_session_id, &history, steering::supported_update(&acp_session_id));
     }
 
-    Ok(LiveSession { connection, acp_session_id, history, turns, shutdown: Some(shutdown_sender), finished: Some(finished_receiver) })
+    Ok(LiveSession { connection, acp_session_id, history, turns, shutdown: Some(shutdown_sender), finished: Some(finished_receiver), restarting })
 }
 
 /// Runs the agent process until it exits or the session is shut down: forwards its notifications and permission
@@ -437,6 +451,7 @@ async fn run_agent_task(agent: AcpAgent, task: AgentTask) {
         ready,
         shutdown,
         finished,
+        restarting,
     } = task;
     let notify_app = app.clone();
     let permission_app = app.clone();
@@ -512,7 +527,7 @@ async fn run_agent_task(agent: AcpAgent, task: AgentTask) {
         Some(error) => format!("failed to start the agent session: {error}"),
         None => "agent exited before the session was ready".into(),
     }));
-    forget_live_session(&app, hunt_session_id).await;
+    forget_live_session(&app, hunt_session_id, restarting.load(Ordering::Relaxed)).await;
     let _ = app.emit("acp:closed", ClosedEvent { hunt_session_id, error });
     let _ = finished.send(());
 }
@@ -541,8 +556,9 @@ async fn run_session(
     Ok(())
 }
 
-/// Removes a session whose agent process ended from the registries so it can be reopened.
-async fn forget_live_session(app: &AppHandle, hunt_session_id: Uuid) {
+/// Removes a session whose agent process ended from the registries so it can be reopened. With `restarting`, the
+/// session's Chrome stays open for the agent that is started next.
+async fn forget_live_session(app: &AppHandle, hunt_session_id: Uuid, restarting: bool) {
     app.state::<SessionRegistry>().live.lock().await.remove(&hunt_session_id);
     app.state::<SessionRegistry>().end_start(hunt_session_id).await;
     crate::graph::unwatch(&app.state::<crate::graph::WatcherRegistry>(), hunt_session_id);
@@ -550,7 +566,9 @@ async fn forget_live_session(app: &AppHandle, hunt_session_id: Uuid) {
     attribution::forget_session(app, hunt_session_id);
     crate::session::sync::detach(app, hunt_session_id);
     crate::session::commands::browser::close_desktop(app, hunt_session_id);
-    crate::session::commands::browser::close_browser(app, hunt_session_id);
+    if !restarting {
+        crate::session::commands::browser::close_browser(app, hunt_session_id);
+    }
     crate::session::related::agent_stopped(app, hunt_session_id);
     app.state::<PermissionRegistry>()
         .0

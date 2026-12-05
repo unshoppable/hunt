@@ -22,6 +22,7 @@ import { matchCommands, slashQueryOf } from "./slash-commands.utils";
 import { codePasteText, EDITOR_CLIPBOARD_TYPE, editorCopyLanguage } from "../code-paste.utils";
 import { fileReference, insertImageReference, insertReference, removeImageReference, shiftImageReferences } from "../image-references.utils";
 import { useFileDrop } from "../file-drop.hook";
+import { attachMentionedImages, pathMentions } from "../path-mention.utils";
 import { pastedPaths } from "../path-paste.utils";
 import { annotationElementLabel, annotationScreenshots, annotationTooltip, promptWithAnnotations } from "./annotation-prompt.utils";
 import { AnnotationChip } from "./AnnotationChip";
@@ -160,6 +161,8 @@ export function PromptInput({
   const rootRef = useRef<HTMLDivElement>(null);
   /** Where the caret goes once the text holds a freshly inserted image reference. */
   const pendingCaretRef = useRef<number | null>(null);
+  /** Set while a submitted prompt waits for the images its text names, so a second Enter does not send it twice. */
+  const isSubmittingRef = useRef(false);
   const promptHeight = useSettingsStore((state) => state.promptHeight);
   const setPromptHeight = useSettingsStore((state) => state.setPromptHeight);
   const heightDrag = useTextareaDrag(textareaRef, promptHeight, setPromptHeight, () => window.innerHeight * MAX_PROMPT_HEIGHT_SHARE);
@@ -216,14 +219,39 @@ export function PromptInput({
     return () => window.clearTimeout(timer);
   }, [dropError]);
 
+  /**
+   * Sends what the box holds. Image files on this Mac whose paths the text names go along as attached images
+   * (`attachMentionedImages`); the prompt leaves once the backend said which of the paths name one.
+   */
   function submit(sendsNow = false) {
     const trimmed = text.trim();
+    const mentions = pathMentions(trimmed);
+    if (!mentions.length || isBlocked) {
+      send(trimmed, attachments, sendsNow);
+      return;
+    }
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    void ipcCommands
+      .imageFiles([...new Set(mentions.map((mention) => mention.path))])
+      .then(
+        (found) => attachMentionedImages(trimmed, mentions, found, attachments),
+        () => ({ text: trimmed, images: attachments }),
+      )
+      .then((prompt) => {
+        isSubmittingRef.current = false;
+        send(prompt.text, prompt.images, sendsNow);
+      });
+  }
+
+  /** Sends the prompt `trimmed` with the images `attached` and empties the box. */
+  function send(trimmed: string, attached: Screenshot[], sendsNow: boolean) {
     // A slash command must start the prompt, so it leaves the annotations for the next prompt.
     const sentAnnotations = trimmed.startsWith("/") ? [] : annotations;
-    if ((!trimmed && !attachments.length && !sentAnnotations.length) || isBlocked) return;
+    if ((!trimmed && !attached.length && !sentAnnotations.length) || isBlocked) return;
     // The screenshots of the annotations follow the attached images, as the prompt numbers them.
-    const images = [...attachments, ...annotationScreenshots(sentAnnotations)];
-    const prompt = promptWithAnnotations(sentAnnotations, trimmed, attachments.length + 1);
+    const images = [...attached, ...annotationScreenshots(sentAnnotations)];
+    const prompt = promptWithAnnotations(sentAnnotations, trimmed, attached.length + 1);
     if (sendsNow) {
       onSendNow(prompt, images);
     } else {

@@ -1,3 +1,9 @@
+## 0.180.0 (2026-12-06)
+
+### 🚀 Features
+
+- sync the ignored files of the folders hunt.json names as remoteSyncInclude ([e75c48ef](https://github.com/unshoppable/hunt/commit/e75c48ef))
+
 ## 0.179.0 (2026-12-05)
 
 ### 🚀 Features

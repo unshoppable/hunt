@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANCHOR_GAP, placeCard, type Obstacles, type Rect } from "./card-placement.utils";
+import { ANCHOR_GAP, placeCard, sampleRoute, type Obstacles, type Rect } from "./card-placement.utils";
 
 const canvas = { width: 1200, height: 800 };
 const card = { width: 300, height: 200 };
@@ -51,5 +51,19 @@ describe("placeCard", () => {
     const obstacles: Obstacles = { rects: [everywhere, small], points: [] };
     const spot = placeCard({ canvas, card, anchor, obstacles });
     expect(spot).toEqual({ x: 500 - ANCHOR_GAP - 300, y: 300 });
+  });
+});
+
+describe("sampleRoute", () => {
+  it("samples the route as the viewport shows it", () => {
+    expect(sampleRoute([{ x: 0, y: 0 }, { x: 10, y: 0 }], [100, 50, 2], canvas, 10)).toEqual([{ x: 100, y: 50 }, { x: 110, y: 50 }, { x: 120, y: 50 }]);
+  });
+
+  it("leaves out what lies outside the canvas, however long the edge is", () => {
+    const points = sampleRoute([{ x: 600, y: -1_000_000 }, { x: 600, y: 1_000_000 }, { x: 5000, y: 1_000_000 }], [0, 0, 1], canvas, 10);
+    expect(points.length).toBeGreaterThanOrEqual(80);
+    expect(points.length).toBeLessThanOrEqual(81);
+    expect(points.every((point) => point.x === 600 && point.y >= 0 && point.y <= 800)).toBe(true);
+    expect(points[0].y).toBeCloseTo(0);
   });
 });

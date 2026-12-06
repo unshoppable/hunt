@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow, type EdgeTypes, type NodeTypes } from "@xyflow/react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow, type EdgeTypes, type NodeMouseHandler, type NodeTypes, type ReactFlowInstance } from "@xyflow/react";
 import { openInEditorWindow } from "../ide/editor-window.utils";
 import { commands } from "../ipc/commands";
 import type { ChangedFile } from "../common/changes/changed-file.types";
@@ -24,6 +24,7 @@ import { FileFilterPopover } from "./FileFilterPopover";
 import { GraphFilters } from "./GraphFilters";
 import { GraphSearchField } from "./GraphSearchField";
 import { readIdentifiers, searchDiagramFiles } from "./graph-search.utils";
+import { edgeAt, type EdgeRoute } from "./edge-hit.utils";
 import { collectImportEdges } from "./imports.utils";
 import { edgeMarker, layoutDiagram, type DependencyEdge, type DiagramFlowNode } from "./layout.utils";
 import { AliasChip, CommentCountsContext, DependencyEdgeView, FileNodeView, FolderGroupView, SearchHighlightContext, fileNodeMinWidth, type SearchHighlight } from "./DiagramNodes";
@@ -38,6 +39,11 @@ const EMPTY_GRAPH: ArchitectureGraph = { nodes: [], edges: [] };
 const PAN_BUTTONS = [2];
 /** How long the mouse rests on a file before it counts as hovered; crossing a file on the way to the card does not. */
 const FILE_HOVER_DELAY = 100;
+/** How long the mouse rests on an edge, or off it, before the hovered edge changes; crossing edges on the way elsewhere does not light them up. */
+const EDGE_HOVER_DELAY = 100;
+/** How far from an edge's line the mouse still counts as on it, in screen pixels. */
+const EDGE_HOVER_REACH = 8;
+const PRO_OPTIONS = { hideAttribution: true };
 
 /**
  * The Dependencies view of the Architecture tab: a component diagram of the session's changes against its diff base (with a reviewed pull request, its commits
@@ -80,13 +86,17 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
   const fileHover = useHoverAnchor<string>(FILE_HOVER_DELAY);
   const hoveredId = fileHover.anchor?.key ?? null;
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  /** The edge under the mouse right now, which becomes the hovered one after `EDGE_HOVER_DELAY`, and the timer of that. */
+  const pointedEdgeRef = useRef<string | null>(null);
+  const edgeHoverTimerRef = useRef(0);
+  const flowRef = useRef<ReactFlowInstance<DiagramFlowNode, DependencyEdge> | null>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [showProblems, setShowProblems] = useState(false);
   /** Bumped when a layout lands so React Flow remounts and fits the diagram into view. */
   const [layoutVersion, setLayoutVersion] = useState(0);
   /** The node text is `DIAGRAM_FONT_SIZE` px at 100 % zoom; the diagram opens zoomed so it shows at the Architecture pane's font size. */
   const zoomScale = useSettingsStore((state) => state.panes.architecture.fontSize) / DIAGRAM_FONT_SIZE;
-  const fitViewOptions = { padding: 0.1, minZoom: 0.6 * zoomScale, maxZoom: 1.2 * zoomScale };
+  const fitViewOptions = useMemo(() => ({ padding: 0.1, minZoom: 0.6 * zoomScale, maxZoom: 1.2 * zoomScale }), [zoomScale]);
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<DependencyEdge>([]);
   const commentCounts = useReviewCommentCounts(sessionId);
@@ -206,22 +216,23 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
   );
 
   // The hovered edge shows its description; it and the edges leaving the hovered file light up, together with
-  // the hovered file and the files those edges point at, while every other edge fades. Edges arriving at the
-  // hovered file stay as they are.
+  // the hovered file and the files those edges point at, while every other edge fades (`data-muting` on the canvas,
+  // see `DependencyEdgeView`). Edges arriving at the hovered file stay as they are. Only the edges and files whose
+  // state changes are replaced, so a hover renders those few and not the whole diagram.
   const lit = useMemo(() => litByHover(diagram, hoveredId), [diagram, hoveredId]);
+  const isAnythingHovered = Boolean(hoveredId || hoveredEdgeId);
   useEffect(() => {
-    const isAnythingHovered = Boolean(hoveredId || hoveredEdgeId);
     setEdges((current) =>
       current.map((edge) => {
         const isHovered = edge.id === hoveredEdgeId;
         const selected = isHovered || lit.edgeIds.has(edge.id);
-        const isMuted = isAnythingHovered && !selected;
-        return { ...edge, selected, markerEnd: edgeMarker(selected), data: edge.data ? { ...edge.data, isHovered, isMuted } : edge.data };
+        if (Boolean(edge.selected) === selected && Boolean(edge.data?.isHovered) === isHovered) return edge;
+        return { ...edge, selected, markerEnd: edgeMarker(selected), data: edge.data ? { ...edge.data, isHovered } : edge.data };
       }),
     );
-  }, [hoveredId, hoveredEdgeId, lit, setEdges]);
+  }, [hoveredEdgeId, lit, setEdges]);
   useEffect(() => {
-    setNodes((current) => current.map((node) => (node.type === "file" ? { ...node, selected: lit.nodePaths.has(node.id) } : node)));
+    setNodes((current) => current.map((node) => (node.type === "file" && Boolean(node.selected) !== lit.nodePaths.has(node.id) ? { ...node, selected: lit.nodePaths.has(node.id) } : node)));
   }, [lit, setNodes]);
 
   /** The hovered file and the edges leaving it, each with the file it points at. */
@@ -233,13 +244,46 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
   }, [hoveredId, diagram]);
 
   /** A changed file shows its diff; a context file has none and opens in the editor window instead. */
-  const activate = (node: DiagramNode) => {
-    if (node.isChanged) {
-      void openDiffWindow(sessionId, node.path);
-    } else {
-      void openInEditorWindow(sessionId, { path: node.path });
-    }
-  };
+  const activate = useCallback(
+    (node: DiagramNode) => {
+      if (node.isChanged) {
+        void openDiffWindow(sessionId, node.path);
+      } else {
+        void openInEditorWindow(sessionId, { path: node.path });
+      }
+    },
+    [sessionId],
+  );
+  // React Flow hands these to every node and edge; with a new identity per render each of them would render again.
+  const { enter: enterFile, leave: leaveFile } = fileHover;
+  const onNodeClick = useCallback<NodeMouseHandler<DiagramFlowNode>>((_event, node) => node.type === "file" && activate(node.data), [activate]);
+  const onNodeMouseEnter = useCallback<NodeMouseHandler<DiagramFlowNode>>((event, node) => node.type === "file" && enterFile(node.id, event.currentTarget as HTMLElement), [enterFile]);
+  const onNodeMouseLeave = useCallback<NodeMouseHandler<DiagramFlowNode>>((_event, node) => node.type === "file" && leaveFile(), [leaveFile]);
+
+  // The edges take no mouse events (see `edgeAt`); the canvas behind them does, and the routes say which edge is under the mouse.
+  const routes = useMemo<EdgeRoute[]>(() => edges.map((edge) => ({ id: edge.id, points: edge.data?.points ?? [] })), [edges]);
+  const routesRef = useRef(routes);
+  routesRef.current = routes;
+  const pointAtEdge = useCallback((edgeId: string | null) => {
+    if (pointedEdgeRef.current === edgeId) return;
+    pointedEdgeRef.current = edgeId;
+    window.clearTimeout(edgeHoverTimerRef.current);
+    edgeHoverTimerRef.current = window.setTimeout(() => setHoveredEdgeId(edgeId), EDGE_HOVER_DELAY);
+  }, []);
+  useEffect(() => () => window.clearTimeout(edgeHoverTimerRef.current), []);
+  const onPaneMouseMove = useCallback(
+    (event: ReactMouseEvent) => {
+      const flow = flowRef.current;
+      if (!flow) return;
+      const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
+      pointAtEdge(edgeAt(routesRef.current, point, EDGE_HOVER_REACH / flow.getZoom()));
+    },
+    [pointAtEdge],
+  );
+  const onPaneMouseLeave = useCallback(() => pointAtEdge(null), [pointAtEdge]);
+  const onInit = useCallback((flow: ReactFlowInstance<DiagramFlowNode, DependencyEdge>) => {
+    flowRef.current = flow;
+  }, []);
 
   /** The agent wrote a file with schema problems and none of its edges reached the diagram; the edges fall back to the imports. */
   const agentPairs = useMemo(() => new Set((graph ?? EMPTY_GRAPH).edges.map((edge) => `${edge.source}->${edge.target}`)), [graph]);
@@ -301,7 +345,7 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
         </span>
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="relative min-h-0 flex-1 overflow-hidden" data-muting={isAnythingHovered ? "" : undefined}>
         <DiagramStatusBadge status={status} hasDiagram={Boolean(graph)} />
         {error || generateError ? <p className="absolute inset-x-3 top-3 z-10 rounded-md border border-red-500/30 bg-red-500/10 p-2 text-[13px] text-red-300">{error ?? generateError}</p> : null}
         <ReactFlowProvider key={`${layoutVersion}:${zoomScale}`}>
@@ -315,11 +359,13 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
                   onEdgesChange={onEdgesChange}
                   nodeTypes={NODE_TYPES}
                   edgeTypes={EDGE_TYPES}
-                  onNodeClick={(_event, node) => node.type === "file" && activate(node.data)}
-                  onNodeMouseEnter={(event, node) => node.type === "file" && fileHover.enter(node.id, event.currentTarget as HTMLElement)}
-                  onNodeMouseLeave={(_event, node) => node.type === "file" && fileHover.leave()}
-                  onEdgeMouseEnter={(_event, edge) => setHoveredEdgeId(edge.id)}
-                  onEdgeMouseLeave={() => setHoveredEdgeId(null)}
+                  onNodeClick={onNodeClick}
+                  onNodeMouseEnter={onNodeMouseEnter}
+                  onNodeMouseLeave={onNodeMouseLeave}
+                  onPaneMouseMove={onPaneMouseMove}
+                  onPaneMouseLeave={onPaneMouseLeave}
+                  onInit={onInit}
+                  onlyRenderVisibleElements
                   fitView
                   fitViewOptions={fitViewOptions}
                   minZoom={0.2}
@@ -330,7 +376,7 @@ export function GraphPanel({ sessionId }: { sessionId: string }) {
                   nodesConnectable={false}
                   elementsSelectable={false}
                   zIndexMode="manual"
-                  proOptions={{ hideAttribution: true }}
+                  proOptions={PRO_OPTIONS}
                 >
                   <SharpViewport />
                   <Background gap={24} color="#2f343d" />

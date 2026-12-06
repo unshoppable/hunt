@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 const OPEN_DELAY = 350;
 const CLOSE_DELAY = 180;
@@ -24,32 +24,33 @@ export function useHoverAnchor<Key>(openDelay = OPEN_DELAY): HoverAnchorState<Ke
   const [anchor, setAnchor] = useState<HoverAnchor<Key> | null>(null);
   const timerRef = useRef<number | null>(null);
 
-  function clearTimer() {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+  // The three functions keep their identity across renders, so a list that passes them on does not render again with every anchor.
+  const actions = useMemo(() => {
+    function clearTimer() {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     }
-  }
 
-  function enter(key: Key, element: HTMLElement) {
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setAnchor({ key, rect: element.getBoundingClientRect() });
-    }, openDelay);
-  }
+    function enter(key: Key, element: HTMLElement) {
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setAnchor({ key, rect: element.getBoundingClientRect() });
+      }, openDelay);
+    }
 
-  function leave() {
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setAnchor(null);
-    }, CLOSE_DELAY);
-  }
+    function leave() {
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setAnchor(null);
+      }, CLOSE_DELAY);
+    }
 
-  function keep() {
-    clearTimer();
-  }
+    return { enter, leave, keep: clearTimer };
+  }, [openDelay]);
 
-  return { anchor, enter, leave, keep };
+  return { anchor, ...actions };
 }

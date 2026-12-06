@@ -1,5 +1,5 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import { BaseEdge, EdgeLabelRenderer, Handle, Position, getSmoothStepPath, type EdgeProps, type NodeProps } from "@xyflow/react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BaseEdge, EdgeLabelRenderer, Handle, Position, getSmoothStepPath, useStore, type EdgeProps, type NodeProps, type ReactFlowState, type XYPosition } from "@xyflow/react";
 import { useFileIconUrl, useFolderIconUrl } from "../ui/file-icons/file-icons.hook";
 import { STATUS_NAME_CLASS } from "../ui/styles.constants";
 import { HoverTooltip } from "../ui/HoverTooltip";
@@ -9,7 +9,8 @@ import type { DiagramNode, ShortPath } from "./diagram.utils";
 import type { MatchKind } from "./graph-search.utils";
 import { ReviewBars } from "./ReviewBars";
 import type { DependencyEdge, FileNode, FolderGroupNode } from "./layout.utils";
-import { CONTEXT_EDGE_DASH, EDGE_COLOR, EDGE_COLOR_HIGHLIGHTED, LABEL_HEIGHT, MAX_LABEL_WIDTH, orthogonalPath } from "./layout.utils";
+import { clipRoute, dashClipOf, parseDashClip } from "./route-clip.utils";
+import { CONTEXT_EDGE_DASH, EDGE_COLOR, EDGE_COLOR_CONTEXT, EDGE_COLOR_HIGHLIGHTED, LABEL_HEIGHT, MAX_LABEL_WIDTH, orthogonalPath } from "./layout.utils";
 
 /** Invisible handle where the layout attaches an edge to a node; shared by every diagram node. */
 export const HANDLE_STYLE = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0 };
@@ -195,37 +196,48 @@ export function ChangeBadge({ added, removed }: { added: number; removed: number
   );
 }
 
+const selectDashClip = (state: ReactFlowState) => dashClipOf(state.transform, state.width, state.height);
+const selectNoDashClip = () => null;
+const NO_POINTS: XYPosition[] = [];
+
 /** Gap between the label box and the description popover above it. */
 const POPOVER_GAP = 6;
-/** Opacity of an edge while another edge or file is hovered. */
-const MUTED_OPACITY = 0.3;
+/** Fades an edge that is not lit while another edge or file is hovered, which the canvas says with `data-muting`: one attribute there instead of a new state for every edge. */
+const MUTED_EDGE = "in-data-muting:opacity-30";
+const MUTED_LABEL = "in-data-muting:text-neutral-400/30";
 /**
  * A dependency on ELK's orthogonal route with its label centered on the box ELK reserved on it. The edge is
+ * drawn without a hit area of its own (the panel finds the edge under the mouse from its route) and is
  * `selected` while it or its source file is hovered and is then drawn brighter with a boxed label; while something
- * else is hovered it fades, so the lit edges stand out. An edge to an unchanged context file is dashed. At rest the label is plain text on a backdrop that keeps the
+ * else is hovered it fades, so the lit edges stand out. An edge to an unchanged context file is dashed once the view is zoomed in, cut to the part in view (`dashClipOf`), and a dimmed solid line while zoomed out. At rest the label is plain text on a backdrop that keeps the
  * line from running through it; a faded label fades only its text, so the backdrop stays opaque. Its description floats above the label only while the mouse is on the edge or
  * its label, so one popover shows at a time; a hovered file lists its dependencies in the `DependencyCard` instead.
  */
 export function DependencyEdgeView({ id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, selected }: EdgeProps<DependencyEdge>) {
   const [isLabelHovered, setIsLabelHovered] = useState(false);
-  const points = data?.points ?? [];
+  const points = data?.points ?? NO_POINTS;
   const [fallbackPath, fallbackX, fallbackY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 });
-  const path = points.length >= 2 ? orthogonalPath(points) : fallbackPath;
+  const dashClip = useStore(data?.isToContext && points.length >= 2 ? selectDashClip : selectNoDashClip);
+  const dashedPieces = useMemo(() => (dashClip ? clipRoute(points, parseDashClip(dashClip)) : null), [points, dashClip]);
+  const path = dashedPieces ? dashedPieces.map(orthogonalPath).join(" ") : points.length >= 2 ? orthogonalPath(points) : fallbackPath;
+  // The arrowhead sits at the end of the drawn path, which is the edge's end only when the cut left it in.
+  const lastPiece = dashedPieces?.[dashedPieces.length - 1];
+  const endsInClip = !dashedPieces || lastPiece?.[lastPiece.length - 1] === points[points.length - 1];
   const labelCenter = data?.labelCenter ?? { x: fallbackX, y: fallbackY };
   const isHighlighted = Boolean(selected) || isLabelHovered;
-  const isMuted = Boolean(data?.isMuted) && !isHighlighted;
   const showsDescription = Boolean(data?.isHovered) || isLabelHovered;
   return (
     <>
       <BaseEdge
         id={id}
         path={path}
-        markerEnd={markerEnd}
+        markerEnd={endsInClip ? markerEnd : undefined}
+        interactionWidth={0}
+        className={isHighlighted ? undefined : MUTED_EDGE}
         style={{
-          stroke: isHighlighted ? EDGE_COLOR_HIGHLIGHTED : EDGE_COLOR,
+          stroke: isHighlighted ? EDGE_COLOR_HIGHLIGHTED : data?.isToContext && !dashedPieces ? EDGE_COLOR_CONTEXT : EDGE_COLOR,
+          strokeDasharray: dashedPieces ? CONTEXT_EDGE_DASH : undefined,
           strokeWidth: isHighlighted ? 1.8 : 1.2,
-          strokeDasharray: data?.isToContext ? CONTEXT_EDGE_DASH : undefined,
-          opacity: isMuted ? MUTED_OPACITY : 1,
           transition: "opacity 150ms",
         }}
       />
@@ -238,7 +250,7 @@ export function DependencyEdgeView({ id, source, target, sourceX, sourceY, targe
             onMouseLeave={() => setIsLabelHovered(false)}
             style={{ transform: `translate(-50%, -50%) translate(${labelCenter.x}px, ${labelCenter.y}px)`, maxWidth: MAX_LABEL_WIDTH }}
             className={`nodrag nopan pointer-events-auto absolute truncate rounded-md border px-2 py-[3px] text-[12px] leading-[18px] transition-colors duration-150 ${
-              isHighlighted ? "border-white/30 bg-(--surface-inset) text-neutral-100" : `border-transparent bg-(--surface-chat) ${isMuted ? "text-neutral-400/30" : "text-neutral-400"}`
+              isHighlighted ? "border-white/30 bg-(--surface-inset) text-neutral-100" : `border-transparent bg-(--surface-chat) text-neutral-400 ${MUTED_LABEL}`
             }`}
           >
             {data.label}

@@ -93,7 +93,7 @@ export type ShapeEdgeData = {
    */
   endsFollowTables?: boolean;
   change?: ShapeChange;
-  /** The connection is unchanged context in a diagram of a change (`isContextConnection`); the view draws it dashed. */
+  /** The connection is unchanged context in a diagram of a change (`isContextConnection`); the view draws it dimmed. */
   isContext?: boolean;
   /** The mouse is on the edge's path; the view then shows its hover card. */
   isHovered?: boolean;
@@ -234,7 +234,7 @@ export function isChangeDiagram(diagram: Pick<ShapeDiagram, "nodes" | "groups" |
 
 /**
  * True when `edge` is unchanged context in a diagram of a change: it carries no change mark and neither of its
- * elements was added (a connection of an added element is new with it). The view draws such a connection dashed,
+ * elements was added (a connection of an added element is new with it). The view draws such a connection dimmed,
  * like the dependency diagram draws a dependency on an unchanged file.
  */
 export function isContextConnection(diagram: Pick<ShapeDiagram, "nodes" | "groups" | "edges">, edge: Pick<ShapeEdge, "source" | "target" | "change">): boolean {

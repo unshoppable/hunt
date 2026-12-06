@@ -1,4 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
+import { clipSegment } from "../route-clip.utils";
 
 /** Axis-aligned box in canvas coordinates. */
 export type Rect = { left: number; top: number; right: number; bottom: number };
@@ -98,4 +99,25 @@ function coverage(card: Rect, obstacles: Obstacles): number {
     }
   }
   return penalty;
+}
+
+/**
+ * Points every `step` pixels along the polyline `route` (diagram coordinates) as the viewport `transform`
+ * (`[x, y, zoom]`) shows it, in canvas coordinates. Only the part inside `canvas` is sampled: an edge may run far
+ * beyond the view, and the card competes for room inside it only.
+ */
+export function sampleRoute(route: XYPosition[], [translateX, translateY, zoom]: [number, number, number], canvas: Size, step: number): XYPosition[] {
+  const points: XYPosition[] = [];
+  for (let index = 1; index < route.length; index++) {
+    const from = { x: route[index - 1].x * zoom + translateX, y: route[index - 1].y * zoom + translateY };
+    const dx = (route[index].x - route[index - 1].x) * zoom;
+    const dy = (route[index].y - route[index - 1].y) * zoom;
+    const length = Math.hypot(dx, dy);
+    const inside = clipSegment(from, { x: from.x + dx, y: from.y + dy }, { left: 0, top: 0, right: canvas.width, bottom: canvas.height });
+    if (!length || !inside) continue;
+    for (let distance = inside.start * length; distance <= inside.end * length; distance += step) {
+      points.push({ x: from.x + (dx * distance) / length, y: from.y + (dy * distance) / length });
+    }
+  }
+  return points;
 }

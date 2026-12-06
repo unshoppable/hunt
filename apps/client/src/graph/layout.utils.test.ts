@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ArchitectureGraph } from "./graph.types";
 import { buildDiagram } from "./diagram.utils";
-import { LABEL_HEIGHT, labelWidth, layoutDiagram, layoutGraph, orthogonalPath, pathMidpoint } from "./layout.utils";
+import { LABEL_HEIGHT, labelWidth, layoutDiagram, layoutGraph, orthogonalPath, pathMidpoint, thoroughness } from "./layout.utils";
 
 // Node has no Web Worker; ELK's in-thread stand-in runs the layouts instead.
 const elkWorker = (await import("elkjs/lib/elk-worker.js")) as unknown as { Worker: typeof Worker };
@@ -28,6 +28,15 @@ const grouped: ArchitectureGraph = {
   ],
 };
 const groupedChanged = [{ path: "src/app/a.ts", status: "M" }];
+
+describe("thoroughness", () => {
+  it("gives a small graph every attempt and a large one fewer, never below ELK's default", () => {
+    expect(thoroughness(0)).toBe(100);
+    expect(thoroughness(60)).toBe(100);
+    expect(thoroughness(200)).toBe(30);
+    expect(thoroughness(5000)).toBe(7);
+  });
+});
 
 describe("orthogonalPath", () => {
   it("draws straight segments with rounded corners at the bends", () => {

@@ -20,9 +20,7 @@ export type DependencyEdgeData = {
   labelCenter: XYPosition | null;
   /** The mouse is on the edge's path; the view then shows its description. */
   isHovered?: boolean;
-  /** Another edge or file is hovered and this edge is not part of it; the view then fades it. */
-  isMuted?: boolean;
-  /** The edge points at a file without changes, shown for context; the view draws it dashed. */
+  /** The edge points at a file without changes, shown for context; the view draws it dashed, or dimmed when zoomed out. */
   isToContext?: boolean;
 };
 export type DependencyEdge = Edge<DependencyEdgeData, "dependency">;
@@ -85,6 +83,17 @@ export function layoutGraph(input: LayoutInput, signal?: AbortSignal): Promise<L
   return layout;
 }
 
+/** Most and fewest attempts ELK makes at minimising edge crossings; the fewest is ELK's own default. */
+const MAX_THOROUGHNESS = 100;
+const MIN_THOROUGHNESS = 7;
+/** Attempts × nodes a layout may cost: up to 60 nodes get every attempt, beyond that the attempts shrink with the size, so the layout time grows with the graph and not with its square. */
+const THOROUGHNESS_BUDGET = 6000;
+
+/** How many attempts at minimising edge crossings a graph of `nodeCount` nodes gets. */
+export function thoroughness(nodeCount: number): number {
+  return Math.max(MIN_THOROUGHNESS, Math.min(MAX_THOROUGHNESS, Math.round(THOROUGHNESS_BUDGET / Math.max(1, nodeCount))));
+}
+
 /** One ELK run of `layoutGraph`. */
 async function runLayout(input: LayoutInput): Promise<LayoutResult> {
   const spacing = input.spacing ?? DEFAULT_SPACING;
@@ -115,7 +124,7 @@ async function runLayout(input: LayoutInput): Promise<LayoutResult> {
       // NETWORK_SIMPLEX node placement is no better than BRANDES_KOEPF.
       "elk.layered.mergeEdges": String(input.mergeEdges),
       "elk.layered.compaction.postCompaction.strategy": "EDGE_LENGTH",
-      "elk.layered.thoroughness": "100",
+      "elk.layered.thoroughness": String(thoroughness(input.nodes.length)),
       ...(input.maxNodesPerLayer
         ? {
             "elk.layered.layering.strategy": "MIN_WIDTH",
@@ -231,8 +240,8 @@ export async function layoutDiagram(diagram: Diagram, signal?: AbortSignal): Pro
       isToContext: contextPaths.has(edge.target),
     },
     markerEnd: edgeMarker(false),
-    // React Flow lets the mouse through an unselectable edge; the panel needs its hover for the description.
-    selectable: true,
+    // The mouse passes through the edge: the panel finds the edge under the mouse from its route (`edgeAt`).
+    selectable: false,
     // Behind the folder areas (-1) and the files (0); the panel keeps these levels fixed, also while hovered.
     zIndex: -2,
   }));
@@ -240,11 +249,13 @@ export async function layoutDiagram(diagram: Diagram, signal?: AbortSignal): Pro
   return { nodes, edges };
 }
 
+/** Dash pattern of an edge to an unchanged context file, matching the dashed border of such a file. */
+export const CONTEXT_EDGE_DASH = "5 4";
 /** Stroke of an edge and its arrowhead at rest and while it or its source file is hovered. */
 export const EDGE_COLOR = "#6b7280";
 export const EDGE_COLOR_HIGHLIGHTED = "#e5e7eb";
-/** Dash pattern of an edge that is unchanged context in a diagram of a change, matching the dashed border of a context file. */
-export const CONTEXT_EDGE_DASH = "5 4";
+/** Stroke of an edge that is unchanged context in a diagram of a change where it is not dashed (see `dashClipOf`): dimmed like a context file. */
+export const EDGE_COLOR_CONTEXT = "#434a57";
 
 /** Arrowhead in the edge's color; sized in pixels so it keeps its size when the highlighted stroke gets thicker. */
 export function edgeMarker(isHighlighted: boolean): EdgeMarker {

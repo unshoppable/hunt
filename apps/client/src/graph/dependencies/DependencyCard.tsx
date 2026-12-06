@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useStoreApi, useViewport, type XYPosition } from "@xyflow/react";
 import type { DiagramEdge, DiagramNode, LitElements } from "../diagram.utils";
-import { CARD_GAP, placeCard, type Obstacles, type Rect } from "./card-placement.utils";
+import type { DependencyEdge, DiagramFlowNode } from "../layout.utils";
+import { CARD_GAP, placeCard, sampleRoute, type Obstacles, type Rect } from "./card-placement.utils";
 import { useFileIconUrl } from "../../ui/file-icons/file-icons.hook";
 import { baseName } from "../../common/path/path.utils";
 
@@ -15,7 +16,7 @@ const EDGE_SAMPLE_STEP = 6;
 /**
  * Card next to the hovered file listing what it depends on: one row per outgoing edge with the target's name, the
  * edge label and its description. It is only shown for files with at least one outgoing edge. The card measures
- * every lit element of the canvas (`lit`: the files, the edges with their labels, wherever the layout put them) and
+ * every lit element of the canvas (`lit`: the files and edge labels as drawn, the edges along their routes inside the canvas) and
  * takes the closest spot that covers none of them, see `placeCard`; it stays inside the canvas and fades in briefly.
  * The mouse can move onto the card to read or scroll it: `onMouseEnter` and `onMouseLeave` keep and release the
  * hover. A click on a file name calls `onOpen` with that file, the same as a click on its box. The spot is chosen once
@@ -39,7 +40,7 @@ export function DependencyCard({
   onOpen: (node: DiagramNode) => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const store = useStoreApi();
+  const store = useStoreApi<DiagramFlowNode, DependencyEdge>();
   const viewport = useViewport();
   const [pin, setPin] = useState<Pin | null>(null);
 
@@ -49,6 +50,8 @@ export function DependencyCard({
     if (!card || !canvas) return;
     const anchor = rectOf(fileElement(canvas, node.path), canvas);
     if (!anchor) return;
+    const { transform, edgeLookup } = store.getState();
+    const canvasSize = { width: canvas.clientWidth, height: canvas.clientHeight };
     const obstacles: Obstacles = { rects: [], points: [] };
     for (const path of lit.nodePaths) {
       if (path === node.path) continue;
@@ -62,15 +65,15 @@ export function DependencyCard({
       if (labelRect) {
         obstacles.rects.push(labelRect);
       }
-      obstacles.points.push(...edgePoints(canvas, edgeId));
+      obstacles.points.push(...sampleRoute(edgeLookup.get(edgeId)?.data?.points ?? [], transform, canvasSize, EDGE_SAMPLE_STEP));
     }
     const spot = placeCard({
-      canvas: { width: canvas.clientWidth, height: canvas.clientHeight },
+      canvas: canvasSize,
       card: { width: Math.min(CARD_WIDTH, canvas.clientWidth - 2 * CARD_GAP), height: card.offsetHeight },
       anchor,
       obstacles,
     });
-    const [translateX, translateY, zoom] = store.getState().transform;
+    const [translateX, translateY, zoom] = transform;
     setPin({
       anchor: { x: (anchor.left - translateX) / zoom, y: (anchor.top - translateY) / zoom },
       offset: { x: spot.x - anchor.left, y: spot.y - anchor.top },
@@ -148,21 +151,4 @@ function rectOf(element: Element | null, canvas: HTMLElement): Rect | null {
   const canvasRect = canvas.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
   return { left: rect.left - canvasRect.left, top: rect.top - canvasRect.top, right: rect.right - canvasRect.left, bottom: rect.bottom - canvasRect.top };
-}
-
-/** Points along the drawn path of the edge with that id, every `EDGE_SAMPLE_STEP` viewport pixels, relative to the canvas. */
-function edgePoints(canvas: HTMLElement, edgeId: string): XYPosition[] {
-  const path = canvas.querySelector(`.react-flow__edge[data-id="${CSS.escape(edgeId)}"] path.react-flow__edge-path`);
-  if (!(path instanceof SVGPathElement)) return [];
-  const matrix = path.getScreenCTM();
-  if (!matrix) return [];
-  const canvasRect = canvas.getBoundingClientRect();
-  const scale = Math.hypot(matrix.a, matrix.b) || 1;
-  const length = path.getTotalLength();
-  const points: XYPosition[] = [];
-  for (let distance = 0; distance <= length; distance += EDGE_SAMPLE_STEP / scale) {
-    const point = path.getPointAtLength(distance).matrixTransform(matrix);
-    points.push({ x: point.x - canvasRect.left, y: point.y - canvasRect.top });
-  }
-  return points;
 }

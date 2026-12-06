@@ -15,7 +15,7 @@ import {
   type XYPosition,
 } from "@xyflow/react";
 import type { ShapeChange, ShapeKind, TableColumn } from "./shape-diagram.types";
-import { CONTEXT_EDGE_DASH, EDGE_COLOR, EDGE_COLOR_HIGHLIGHTED, LABEL_HEIGHT, MAX_LABEL_WIDTH, orthogonalPath, pathMidpoint } from "../layout.utils";
+import { EDGE_COLOR, EDGE_COLOR_CONTEXT, EDGE_COLOR_HIGHLIGHTED, LABEL_HEIGHT, MAX_LABEL_WIDTH, orthogonalPath, pathMidpoint } from "../layout.utils";
 import { COLOR_STYLE } from "./shape-color.constants";
 import { PlusIcon, TrashIcon } from "../../ui/Icons";
 import { EditableText, FullTextTooltip, InlineTextInput, ShapeTextEditsContext, hasClippedText } from "./ShapeText";
@@ -44,7 +44,7 @@ import {
  * Tailwind classes, SVG shapes use the matching `fill-*`/`stroke-*` utilities; added and changed elements reuse the
  * green and amber of the dependency diagram (emerald for added files, amber for the outdated hint). Connections
  * carry no change color: like the dependency diagram, a diagram of a change draws the connections that are
- * unchanged context dashed and the rest plain, and a diagram without change marks draws every connection plain.
+ * unchanged context dimmed and the rest plain, and a diagram without change marks draws every connection plain.
  * An element the user colored takes that color's shades (`COLOR_STYLE`) instead of its kind's, keeping its kind's
  * outline.
  */
@@ -663,7 +663,7 @@ function routedWiresExcept(state: ReactFlowState, id: string): RoutedConnection[
  * relationship leaves and enters on the sides the next layout will pick instead of jumping sides after the drop.
  * Every segment but the two at the handles can be dragged across its direction, which fixes the corners in the
  * diagram; a double click on one lets Hunt route the connection again. It is drawn brighter while it is hovered or
- * lit by a hovered node and faded while another one is; unchanged context in a diagram of a change is dashed. The
+ * lit by a hovered node and faded while another one is; unchanged context in a diagram of a change is dimmed. The
  * markers come from the layout (arrowheads, or crow's feet for an ERD). The label sits on the box ELK reserved for
  * it or, off ELK's route, on the middle of the drawn path; an edge without either (an ERD relationship) shows its
  * label only in the hover card, which floats above the label box or the middle of the route while the mouse is on
@@ -773,7 +773,7 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
   const isMuted = Boolean(data?.isMuted) && !isHighlighted;
   const showsLabelInCard = (!labelCenter || isLabelClipped) && Boolean(data?.label);
   const showsCard = (Boolean(data?.isHovered) || isLabelHovered) && (showsLabelInCard || Boolean(data?.description));
-  const stroke = isHighlighted ? EDGE_COLOR_HIGHLIGHTED : EDGE_COLOR;
+  const stroke = isHighlighted ? EDGE_COLOR_HIGHLIGHTED : data?.isContext ? EDGE_COLOR_CONTEXT : EDGE_COLOR;
   return (
     <>
       <BaseEdge
@@ -781,7 +781,7 @@ export function ShapeEdgeView(props: EdgeProps<ShapeFlowEdge>) {
         path={path}
         markerStart={markerStart}
         markerEnd={markerEnd}
-        style={{ stroke, strokeWidth: isHighlighted ? 2 : 1.5, strokeDasharray: data?.isContext ? CONTEXT_EDGE_DASH : undefined, opacity: isMuted ? MUTED_OPACITY : 1, transition: "opacity 150ms" }}
+        style={{ stroke, strokeWidth: isHighlighted ? 2 : 1.5, opacity: isMuted ? MUTED_OPACITY : 1, transition: "opacity 150ms" }}
       />
       {saveBends && drawn
         ? drawn.slice(0, -1).map((point, index) => {

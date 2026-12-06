@@ -56,6 +56,8 @@ const REMOTE_SECRET_REFERENCE_RULE = `must be "$<NAME>", the name of a remote se
 const MAX_GLOB_PATTERNS = 64;
 const MAX_GLOB_PATTERN_LENGTH = 255;
 const GLOB_PATTERN_LIST_RULE = `must be a list of at most ${MAX_GLOB_PATTERNS} glob patterns`;
+const MAX_REMOTE_SYNC_FOLDERS = 16;
+const REMOTE_SYNC_INCLUDE_RULE = `must be a list of at most ${MAX_REMOTE_SYNC_FOLDERS} folders`;
 const MAX_MODEL_LENGTH = 128;
 /** The full ID of a Claude model, with an optional context hint: `claude-opus-5-5`, `claude-haiku-4-5-20251001`, `claude-sonnet-5-5[1m]`. */
 const MODEL_ID = /^claude-[a-z0-9]+(?:[.-][a-z0-9]+)*(?:\[\d+m\])?$/;
@@ -156,6 +158,12 @@ export const ZodGlobPattern = z.string({ error: GLOB_PATTERN_RULE }).check(
 export const ZodGlobPatterns = z.pipe(
   z.array(z.unknown(), { error: GLOB_PATTERN_LIST_RULE }).check(z.maxLength(MAX_GLOB_PATTERNS, GLOB_PATTERN_LIST_RULE)),
   z.array(ZodGlobPattern),
+);
+
+/** `remoteSyncInclude`: at most 16 folders relative to the worktree, each entry that breaks ZodWorktreeFolder reported at its index. */
+export const ZodRemoteSyncInclude = z.pipe(
+  z.array(z.unknown(), { error: REMOTE_SYNC_INCLUDE_RULE }).check(z.maxLength(MAX_REMOTE_SYNC_FOLDERS, REMOTE_SYNC_INCLUDE_RULE)),
+  z.array(ZodWorktreeFolder),
 );
 
 /** `swf.model` and `swf.steps.<step>.model`: the full ID of a Claude model, never an alias. */

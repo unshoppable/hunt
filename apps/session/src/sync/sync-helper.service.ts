@@ -1,7 +1,8 @@
 /**
  * The live file sync that `sync-helper.main.ts` runs on a session VM: it watches (with non-recursive `fs.watch`) the
  * worktree and every folder Git does not ignore, reports the files that change there and applies the client's writes,
- * links and deletions (`sync-protocol.types.ts`). It ignores `.git` and `.hunt` except for Git's ignore rules
+ * links and deletions (`sync-protocol.types.ts`). The folders `remoteSyncInclude` of the worktree's hunt.json names
+ * count as not ignored, with everything in them. It ignores `.git` and `.hunt` except for Git's ignore rules
  * (`.git/info/exclude`, the global excludes file) and HEAD (`.git/HEAD`, `.git/logs/HEAD`).
  */
 import { readdirSync, watch, type FSWatcher } from "node:fs";
@@ -11,8 +12,8 @@ import { EchoFilter } from "./echo-filter.domain.ts";
 import { fileStateOf, inspect, readLinkTarget, readRegularFile } from "./file-state.utils.ts";
 import { INLINE_DATA_MAX_BYTES, type AckEntry, type ApplyRequest, type FileReport, type HelperMessage } from "./sync-protocol.types.ts";
 import { changeMessages, parseRequest } from "./sync-protocol.utils.ts";
-import { childOf, foldersOf, isAtOrBelow, isIgnoreFile, isSkipped } from "./worktree-paths.utils.ts";
-import { applyDelete, applyLink, applyWrite, excludesFileOf, gitDirOf, gitPathOf, ignoredAmong, listFiles } from "./worktree.utils.ts";
+import { childOf, foldersOf, isAtOrBelow, isIgnoreFile, isIncluded, isSkipped, leadsToIncluded } from "./worktree-paths.utils.ts";
+import { applyDelete, applyLink, applyWrite, excludesFileOf, gitDirOf, gitPathOf, HUNT_JSON, ignoredAmong, listFiles, readRemoteSyncInclude } from "./worktree.utils.ts";
 
 /** How long changes are collected before they are reported together. */
 const BATCH_MS = 20;
@@ -42,8 +43,10 @@ export class SyncHelper {
   private readonly root: string;
   private readonly output: HelperOutput;
   private readonly log: (message: string) => void;
-  /** The files Git lists, which the client syncs. */
+  /** The files Git lists and the ignored ones in the `included` folders, which the client syncs. */
   private listed = new Set<string>();
+  /** The folders whose ignored files sync as well (`remoteSyncInclude` of hunt.json), as of the last listing. */
+  private included: string[] = [];
   /** The files reported as ignored (`listed: false`) that still exist. */
   private readonly ignored = new Set<string>();
   /** Watches of the worktree's folders by relative path. */
@@ -127,6 +130,21 @@ export class SyncHelper {
     }
   }
 
+  /** Whether hunt.json names other folders by now than the last listing synced the ignored files of. */
+  private hasOtherIncluded(): boolean {
+    const included = readRemoteSyncInclude(this.root);
+    return included !== null && included.join("\0") !== this.included.join("\0");
+  }
+
+  /** Which of `files` and `folders` Git ignores and the sync leaves out: none in an included folder, no folder that leads to one. */
+  private ignoredAmong(files: string[], folders: string[]): Set<string> {
+    const candidates = [
+      ...files.filter((path) => !isIncluded(path, this.included)),
+      ...folders.filter((folder) => !leadsToIncluded(folder, this.included)),
+    ];
+    return ignoredAmong(this.root, candidates);
+  }
+
   private schedule(): void {
     this.timer ??= setTimeout(() => this.flush(), BATCH_MS);
   }
@@ -141,6 +159,9 @@ export class SyncHelper {
     if (isSkipped(path)) return;
     if (isIgnoreFile(path)) {
       this.relistReason ??= `${path} changed`;
+    }
+    if (path === HUNT_JSON && this.hasOtherIncluded()) {
+      this.relistReason ??= `remoteSyncInclude of ${HUNT_JSON} changed`;
     }
     this.pending.add(path);
     if (this.pending.size > MAX_BATCH_PATHS) {
@@ -207,8 +228,9 @@ export class SyncHelper {
   }
 
   /**
-   * The folders below `starts` (included) that Git does not ignore, found by reading folder after folder. A folder of
-   * `known` leads to a listed file and is taken without asking Git; the others are checked in one batch per level.
+   * The folders below `starts` (`starts` too) that sync, found by reading folder after folder: those Git does not ignore
+   * and those in or leading to a folder of `remoteSyncInclude`. A folder of `known` leads to a listed file and is taken
+   * without asking Git; the others are checked in one batch per level.
    */
   private discoverFolders(starts: string[], known: Set<string>): string[] {
     const found: string[] = [];
@@ -226,7 +248,7 @@ export class SyncHelper {
           }
         }
       }
-      const ignored = ignoredAmong(this.root, unknown);
+      const ignored = this.ignoredAmong([], unknown);
       next.push(...unknown.filter((folder) => !ignored.has(folder)));
       level = next;
     }
@@ -247,9 +269,10 @@ export class SyncHelper {
     }
   }
 
-  /** Re-lists the worktree, watches exactly the folders Git does not ignore and refreshes the watches of Git's files. */
+  /** Re-reads `remoteSyncInclude`, re-lists the worktree, watches exactly the folders that sync and refreshes the watches of Git's files. */
   private relist(): void {
-    const paths = listFiles(this.root);
+    this.included = readRemoteSyncInclude(this.root) ?? this.included;
+    const paths = listFiles(this.root, [], this.included);
     this.listed = new Set(paths);
     for (const path of this.ignored) {
       if (this.listed.has(path)) {
@@ -365,7 +388,7 @@ export class SyncHelper {
       for (const path of paths) {
         this.inspectPath(path, reports, unknownFiles, newFolders);
       }
-      const ignored = ignoredAmong(this.root, [...unknownFiles, ...newFolders]);
+      const ignored = this.ignoredAmong(unknownFiles, newFolders);
       for (const path of unknownFiles) {
         if (ignored.has(path)) {
           this.reportIgnored(path, reports);
@@ -379,7 +402,7 @@ export class SyncHelper {
         for (const folder of this.discoverFolders(added, new Set())) {
           this.watchFolder(folder);
         }
-        for (const path of listFiles(this.root, added)) {
+        for (const path of listFiles(this.root, added, this.included)) {
           if (reports.has(path) || isSkipped(path)) continue;
           this.listed.add(path);
           this.reportListed(path, reports);

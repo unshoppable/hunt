@@ -298,6 +298,19 @@ fn changed_entries(output: &str, ignore_case: bool) -> Vec<(String, TreeChange)>
         .collect()
 }
 
+/// The untracked files git ignores in the `folders` of `worktree`, which need not exist; none without folders. Paths are
+/// worktree-relative.
+pub async fn list_ignored_files(worktree: &Path, folders: &[String]) -> Result<Vec<String>, String> {
+    if folders.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["ls-files".to_string(), "-z".into(), "--others".into(), "--ignored".into(), "--exclude-standard".into(), "--".into()];
+    args.extend(literal_pathspecs(folders));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let listed = run_git(worktree, &args).await?;
+    Ok(listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect())
+}
+
 /// The rule (`<source>:<line>:<pattern>`) that makes git ignore each of `paths` in `worktree`, tracked or not; paths no
 /// rule ignores are left out.
 pub async fn ignore_rules(worktree: &Path, paths: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -3185,6 +3198,22 @@ mod tests {
 
         let files = list_files(repo).await.unwrap();
         assert_eq!(files, vec![".gitignore".to_string(), "src/new.ts".to_string(), "tracked.txt".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn list_ignored_files_lists_the_ignored_files_of_the_folders_only() {
+        let dir = fixture().await;
+        let repo = dir.path();
+        std::fs::write(repo.join(".gitignore"), "tmp\ndist\n").unwrap();
+        std::fs::create_dir_all(repo.join("tmp/deep")).unwrap();
+        std::fs::create_dir_all(repo.join("dist")).unwrap();
+        std::fs::write(repo.join("tmp/notes.md"), "").unwrap();
+        std::fs::write(repo.join("tmp/deep/b.log"), "").unwrap();
+        std::fs::write(repo.join("dist/app.js"), "").unwrap();
+
+        let files = list_ignored_files(repo, &["tmp".to_string(), "missing".to_string()]).await.unwrap();
+        assert_eq!(files, vec!["tmp/deep/b.log".to_string(), "tmp/notes.md".to_string()]);
+        assert!(list_ignored_files(repo, &[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

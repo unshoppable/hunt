@@ -48,6 +48,32 @@ export function isSkipped(path: string): boolean {
   return first === ".git" || first === ".hunt";
 }
 
+/** Whether `path` lies in one of the `included` folders (`remoteSyncInclude` of hunt.json), whose ignored files sync as well. */
+export function isIncluded(path: string, included: readonly string[]): boolean {
+  return included.some((folder) => isAtOrBelow(path, folder));
+}
+
+/** Whether `folder` lies in an included folder or leads to one, so that it is watched although Git ignores it. */
+export function leadsToIncluded(folder: string, included: readonly string[]): boolean {
+  return included.some((target) => isAtOrBelow(folder, target) || isAtOrBelow(target, folder));
+}
+
+/** The parts of the `included` folders at or below `folders`; all of them when `folders` is empty (the whole worktree). */
+export function includedWithin(included: readonly string[], folders: readonly string[]): string[] {
+  if (!folders.length) return [...included];
+  const parts = new Set<string>();
+  for (const target of included) {
+    for (const folder of folders) {
+      if (isAtOrBelow(target, folder)) {
+        parts.add(target);
+      } else if (isAtOrBelow(folder, target)) {
+        parts.add(folder);
+      }
+    }
+  }
+  return [...parts];
+}
+
 /** Whether a change of `path` changes Git's ignore rules of the worktree (any `.gitignore`). */
 export function isIgnoreFile(path: string): boolean {
   return nameOf(path) === ".gitignore";

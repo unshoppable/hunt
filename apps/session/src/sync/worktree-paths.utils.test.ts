@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { ancestorsOf, childOf, foldersOf, isAtOrBelow, isIgnoreFile, isSkipped, nameOf, parentOf, splitNul } from "./worktree-paths.utils.ts";
+import {
+  ancestorsOf,
+  childOf,
+  foldersOf,
+  includedWithin,
+  isAtOrBelow,
+  isIgnoreFile,
+  isIncluded,
+  isSkipped,
+  leadsToIncluded,
+  nameOf,
+  parentOf,
+  splitNul,
+} from "./worktree-paths.utils.ts";
 
 describe("paths", () => {
   it("splits and joins worktree-relative paths", () => {
@@ -17,6 +30,32 @@ describe("paths", () => {
     expect(isAtOrBelow("a", "a")).toBe(true);
     expect(isAtOrBelow("ab/c", "a")).toBe(false);
     expect(isAtOrBelow("x", "")).toBe(true);
+  });
+});
+
+describe("included folders", () => {
+  const included = ["tmp", "dist/reports"];
+
+  it("hold every path in them", () => {
+    expect(isIncluded("tmp/a/b.md", included)).toBe(true);
+    expect(isIncluded("dist/reports/x.json", included)).toBe(true);
+    expect(isIncluded("dist/app.js", included)).toBe(false);
+    expect(isIncluded("tmpfile", included)).toBe(false);
+    expect(isIncluded("tmp/a.md", [])).toBe(false);
+  });
+
+  it("are led to by the folders above them and hold the folders in them", () => {
+    expect(leadsToIncluded("dist", included)).toBe(true);
+    expect(leadsToIncluded("dist/reports/2026", included)).toBe(true);
+    expect(leadsToIncluded("dist/apps", included)).toBe(false);
+    expect(leadsToIncluded("node_modules", included)).toBe(false);
+  });
+
+  it("are narrowed to the folders asked for", () => {
+    expect(includedWithin(included, [])).toEqual(included);
+    expect(includedWithin(included, ["dist"])).toEqual(["dist/reports"]);
+    expect(includedWithin(included, ["tmp/a", "tmp/b", "src"])).toEqual(["tmp/a", "tmp/b"]);
+    expect(includedWithin(included, ["src"])).toEqual([]);
   });
 });
 

@@ -200,6 +200,9 @@ describe("HuntJson services", () => {
       ...["/srv/adr", "../adr", "a/./b", "", 1].map((adrDir): [unknown, string[]] => [{ ...web({}), adrDir }, [`adrDir: ${CWD_RULE}`]]),
       ...["", "Guardrail", "guard rail", "-guardrail", "a--b", "a".repeat(65), 1].map((guardrailSkill): [unknown, string[]] => [{ ...web({}), guardrailSkill }, [`guardrailSkill: ${SKILL_NAME_RULE}`]]),
       ...["/srv/declines.jsonl", "../declines.jsonl", "", 1].map((declinedGuardrailsFile): [unknown, string[]] => [{ ...web({}), declinedGuardrailsFile }, [`declinedGuardrailsFile: ${FILE_RULE}`]]),
+      [{ ...web({}), remoteSyncInclude: "tmp" }, ["remoteSyncInclude: must be a list of at most 16 folders"]],
+      [{ ...web({}), remoteSyncInclude: Array.from({ length: 17 }, (_, index) => `tmp${index}`) }, ["remoteSyncInclude: must be a list of at most 16 folders"]],
+      [{ ...web({}), remoteSyncInclude: ["tmp", "../out", 1] }, [`remoteSyncInclude[1]: ${CWD_RULE}`, `remoteSyncInclude[2]: ${CWD_RULE}`]],
       [{ ...web({}), modules: ["apps/web"] }, ["modules: must be an object"]],
       [
         { ...web({}), modules: { Web: "apps/web", api: "../api", admin: 1, shop: "apps/shop", store: "apps/shop" } },
@@ -528,7 +531,7 @@ describe("HuntJson checks", () => {
 
 describe("HuntJson", () => {
   it("has no services, checks or swf settings without hunt.json", () => {
-    expect(HuntJson.none().toJSON()).toEqual({ version: 3, adrDir: null, guardrailSkill: null, declinedGuardrailsFile: null, swf: null, services: [], checks: [] });
+    expect(HuntJson.none().toJSON()).toEqual({ version: 3, adrDir: null, guardrailSkill: null, declinedGuardrailsFile: null, remoteSyncInclude: [], swf: null, services: [], checks: [] });
     expect(HuntJson.fromDocument(undefined).huntJson?.isEqualTo(HuntJson.none())).toBe(true);
   });
 
@@ -726,6 +729,14 @@ describe("environments", () => {
 
   it("accepts the file of the declined guardrail suggestions", () => {
     expect(problemsOf({ ...web({}), declinedGuardrailsFile: ".claude/resources/guardrails/declined-guardrails.jsonl" })).toEqual([]);
+  });
+
+  it("reads the folders whose ignored files sync, also from a document with other problems", () => {
+    expect(huntJsonOf({ ...web({}), remoteSyncInclude: ["tmp", "apps/web/out"] }).remoteSyncInclude).toEqual(["tmp", "apps/web/out"]);
+    expect(HuntJson.remoteSyncIncludeOf({ version: 2, environment: {}, remoteSyncInclude: ["tmp"] })).toEqual(["tmp"]);
+    expect(HuntJson.remoteSyncIncludeOf({ remoteSyncInclude: ["tmp", "../out"] })).toEqual([]);
+    expect(HuntJson.remoteSyncIncludeOf({})).toEqual([]);
+    expect(HuntJson.remoteSyncIncludeOf("x")).toEqual([]);
   });
 
   it("accepts the folder of the architectural decision records", () => {

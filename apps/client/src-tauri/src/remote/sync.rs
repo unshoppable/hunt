@@ -1,12 +1,14 @@
 //! Two-way sync of a remote session's files between its worktree on the VM and its local worktree, so that the diff,
 //! the editor and the diagram show the agent's changes and local edits reach the agent. Each side lists the files Git
-//! sees there (`git ls-files --cached --others --exclude-standard`: tracked and untracked, not ignored) with their size,
+//! sees there (`git ls-files --cached --others --exclude-standard`: tracked and untracked, not ignored) and the ignored
+//! files in the folders the local hunt.json names as `remoteSyncInclude` (`included_folders`) with their size,
 //! modification time, execute bit and whether they are links. The manifest holds both sides' state after the last sync,
 //! so a difference tells which side changed a file: a file changed here goes to the VM, also when the agent changed it
 //! too (the local version wins); a file changed only on the VM comes here; deletions follow the same rule. A file whose
 //! content did not change (same blob as at the last sync) counts as unchanged, and two files of equal size,
 //! modification second and mode count as in sync. Before the first sync, a file is a local edit only when it differs from
-//! the snapshot both sides started from (the handoff's, or the adoption's); otherwise the VM's version wins. Later, a
+//! the snapshot both sides started from (the handoff's, or the adoption's) or is an ignored file of an included folder,
+//! which no snapshot holds; otherwise the VM's version wins. Later, a
 //! file without a manifest entry is a local edit only when it exists here in another state than when the sync left it
 //! alone.
 //!
@@ -40,6 +42,8 @@ use tokio::process::Command;
 
 use super::channel::{self, Channel, Content, FileWrite, LinkWrite, RemoteChange};
 use super::ssh::Ssh;
+use crate::agent::declined_guardrails::is_worktree_file;
+use crate::agent::guardrail_skill::hunt_json;
 use crate::git;
 use crate::platform::shell::shell_command;
 
@@ -59,15 +63,23 @@ const HASH_TIMEOUT: Duration = Duration::from_secs(120);
 
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
+/// The most folders `remoteSyncInclude` names (`MAX_REMOTE_SYNC_FOLDERS` in
+/// `apps/session/src/session-config/hunt-json.rules.ts`).
+const MAX_INCLUDED_FOLDERS: usize = 16;
+
 /// Prints `MARKER` and `<size> <seconds>.<nanoseconds> <mode in hex> <path>` for every file Git sees in the worktree
-/// `$1`, then `UNLISTED_MARKER` and the same for every path on stdin (NUL-separated) that exists without being listed.
+/// `$1` and every file it ignores in the folders named after it, then `UNLISTED_MARKER` and the same for every path on stdin (NUL-separated) that exists without being listed.
 /// Every record ends with NUL; a file deleted since Git listed it is left out.
 const LIST_SCRIPT: &str = r#"
 set -euo pipefail
 cd -- "$1"
+shift
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 git ls-files -z --cached --others --exclude-standard >"$scratch/listed"
+if (( $# )); then
+  git ls-files -z --others --ignored --exclude-standard -- "$@" >>"$scratch/listed"
+fi
 cat >"$scratch/asked"
 printf 'hunt-sync\0'
 LC_ALL=C xargs -0r stat --printf '%s %.9Y %f %n\0' -- <"$scratch/listed" 2>/dev/null || true
@@ -431,13 +443,14 @@ pub async fn sync_full(target: &SyncTarget<'_>, ssh: &Ssh) -> Result<(Outcome, L
     let keys = Keys { ignore_case: git::ignores_case(target.local).await };
     clear_staging(target.local);
     let manifest = read_manifest(target.manifest)?;
-    let local = list_local(target.local).await?;
+    let included = included_folders(target.local);
+    let local = list_local(target.local, &included).await?;
     let synced_paths = manifest.iter().flat_map(|manifest| manifest.files.keys());
     let asked: BTreeSet<&str> = local.keys().chain(synced_paths).map(String::as_str).collect();
-    let (remote, remote_unlisted) = list_remote(ssh, target.remote, &asked).await?;
+    let (remote, remote_unlisted) = list_remote(ssh, target.remote, &asked, &included).await?;
     let edits = match manifest {
         Some(_) => None,
-        None => Some(local_edits(target.local, target.base_ref, keys).await?),
+        None => Some(local_edits(target.local, target.base_ref, keys, &included).await?),
     };
     let live = Live { local, remote, remote_unlisted };
     run_sync(target, keys, manifest, edits, live, Transport::Ssh(ssh)).await
@@ -460,7 +473,7 @@ pub async fn sync_live(
     let manifest = read_manifest(target.manifest)?.ok_or("a full sync is due: the session has not synced yet")?;
     let mut live = live;
     if rescan {
-        live.local = list_local(target.local).await?;
+        live.local = list_local(target.local, &included_folders(target.local)).await?;
     } else {
         patch_local(target.local, &mut live.local, changed).await?;
     }
@@ -486,7 +499,7 @@ pub async fn sync_live(
 }
 
 /// Replaces the `changed` local paths of `listing` with what the worktree `local` has there now; a path Git ignores
-/// stays out. Fails when a changed path is a folder or was one, whose files changed without being named.
+/// outside the included folders stays out. Fails when a changed path is a folder or was one, whose files changed without being named.
 async fn patch_local(local: &Path, listing: &mut Listing, changed: &BTreeSet<String>) -> Result<(), String> {
     let mut unknown = Vec::new();
     for path in changed.iter().filter(|path| is_syncable(path)) {
@@ -508,8 +521,9 @@ async fn patch_local(local: &Path, listing: &mut Listing, changed: &BTreeSet<Str
     if unknown.is_empty() {
         return Ok(());
     }
+    let included = included_folders(local);
     let ignored = git::ignore_rules(local, &unknown).await?;
-    for path in unknown.into_iter().filter(|path| !ignored.contains_key(path)) {
+    for path in unknown.into_iter().filter(|path| !ignored.contains_key(path) || is_included(path, &included)) {
         if let Some(state) = local_state(local, &path) {
             listing.insert(path, state);
         }
@@ -1128,14 +1142,16 @@ fn unlisted_keys(
     unlisted
 }
 
-/// Keys of the paths in which the local `worktree` differs from the tree of `base_ref`.
-async fn local_edits(worktree: &Path, base_ref: &str, keys: Keys) -> Result<BTreeSet<String>, String> {
+/// Keys of the paths in which the local `worktree` differs from the tree of `base_ref`, and of its ignored files in the
+/// `included` folders, which no tree holds: they are here without having come from the VM.
+async fn local_edits(worktree: &Path, base_ref: &str, keys: Keys, included: &[String]) -> Result<BTreeSet<String>, String> {
     let base_tree = git::rev_parse(worktree, &format!("{base_ref}^{{tree}}"))
         .await
         .map_err(|_| format!("failed to sync the session's files: the snapshot it started from ({base_ref}) is missing"))?;
     let local_tree = git::worktree_tree(worktree).await?;
     let output = git::run_git(worktree, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", &base_tree, &local_tree]).await?;
-    Ok(output.split('\0').filter(|path| !path.is_empty()).map(|path| keys.of(path)).collect())
+    let ignored = git::list_ignored_files(worktree, included).await?;
+    Ok(output.split('\0').filter(|path| !path.is_empty()).chain(ignored.iter().map(String::as_str)).map(|path| keys.of(path)).collect())
 }
 
 /// Local paths whose state differs from `manifest` while their content is the blob recorded there; a file that cannot
@@ -1225,7 +1241,7 @@ async fn hash_with_git(worktree: &Path, args: &[&str], input: &[u8]) -> Result<S
 pub async fn has_local_changes(local: &Path, manifest: &Path) -> Result<bool, String> {
     let Some(base) = read_manifest(manifest)? else { return Ok(true) };
     let keys = Keys { ignore_case: git::ignores_case(local).await };
-    let listing = list_local(local).await?;
+    let listing = list_local(local, &included_folders(local)).await?;
     Ok(differs_from_manifest(&base, &listing, keys))
 }
 
@@ -1261,9 +1277,29 @@ pub fn forget(path: &Path) -> Result<(), String> {
     }
 }
 
-/// The files Git sees in the local `worktree`.
-async fn list_local(worktree: &Path) -> Result<Listing, String> {
-    let files = git::list_files(worktree).await?;
+/// The folders whose ignored files sync as well: `remoteSyncInclude` of the hunt.json in the local `worktree`, none
+/// without the file or with a value that breaks the field's rule (`ZodRemoteSyncInclude` in
+/// `apps/session/src/session-config/hunt-json.rules.ts`). The sync helper on the VM reads the same field of the VM's
+/// hunt.json.
+pub fn included_folders(worktree: &Path) -> Vec<String> {
+    let Some(root) = hunt_json(worktree) else { return Vec::new() };
+    let Some(entries) = root.get("remoteSyncInclude").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    let folders: Vec<String> = entries.iter().filter_map(|entry| entry.as_str()).filter(|folder| is_worktree_file(folder)).map(str::to_string).collect();
+    if folders.len() != entries.len() || folders.len() > MAX_INCLUDED_FOLDERS {
+        return Vec::new();
+    }
+    folders
+}
+
+/// Whether the worktree-relative `path` lies in one of the `included` folders.
+fn is_included(path: &str, included: &[String]) -> bool {
+    included.iter().any(|folder| path.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// The files Git sees in the local `worktree` and those it ignores in the `included` folders.
+async fn list_local(worktree: &Path, included: &[String]) -> Result<Listing, String> {
+    let mut files = git::list_files(worktree).await?;
+    files.extend(git::list_ignored_files(worktree, included).await?);
     Ok(files
         .into_iter()
         .filter(|path| is_syncable(path))
@@ -1319,12 +1355,13 @@ fn fix_case(worktree: &Path, path: &str) {
     }
 }
 
-/// The files Git sees in the `worktree` on the VM behind `ssh`, and those of `asked` that exist there without being
-/// listed.
-async fn list_remote(ssh: &Ssh, worktree: &str, asked: &BTreeSet<&str>) -> Result<(Listing, Listing), String> {
+/// The files Git sees in the `worktree` on the VM behind `ssh` and those it ignores in the `included` folders, and the
+/// files of `asked` that exist there without being listed.
+async fn list_remote(ssh: &Ssh, worktree: &str, asked: &BTreeSet<&str>, included: &[String]) -> Result<(Listing, Listing), String> {
     let input: Vec<u8> = asked.iter().flat_map(|path| path.bytes().chain([0])).collect();
+    let args: Vec<&str> = std::iter::once(worktree).chain(included.iter().map(String::as_str)).collect();
     let output = ssh
-        .run_with_input(&as_agent(LIST_SCRIPT, &[worktree]), &input)
+        .run_with_input(&as_agent(LIST_SCRIPT, &args), &input)
         .await
         .map_err(|error| format!("failed to list the files on the VM: {error}"))?;
     parse_list_output(&output).map_err(|error| format!("failed to list the files on the VM: {error}"))
@@ -1736,6 +1773,38 @@ mod tests {
     }
 
     #[test]
+    fn included_folders_come_from_hunt_json_unless_the_field_breaks_its_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path();
+        assert!(included_folders(worktree).is_empty());
+        let write = |text: &str| std::fs::write(worktree.join("hunt.json"), text).unwrap();
+        write(r#"{"version":3,"remoteSyncInclude":["tmp","apps/web/out"]}"#);
+        assert_eq!(included_folders(worktree), paths(&["tmp", "apps/web/out"]));
+        for broken in [r#"{"remoteSyncInclude":"tmp"}"#, r#"{"remoteSyncInclude":["tmp","../out"]}"#, r#"{"remoteSyncInclude":["tmp",1]}"#, r#"{"version":3}"#, "{"] {
+            write(broken);
+            assert!(included_folders(worktree).is_empty(), "{broken}");
+        }
+        let many: Vec<String> = (0..=MAX_INCLUDED_FOLDERS).map(|index| format!("tmp{index}")).collect();
+        write(&serde_json::json!({ "remoteSyncInclude": many }).to_string());
+        assert!(included_folders(worktree).is_empty());
+
+        let included = paths(&["tmp", "apps/web/out"]);
+        assert!(is_included("tmp/a/b.md", &included) && is_included("apps/web/out/x", &included));
+        assert!(!is_included("tmpfile", &included) && !is_included("tmp", &included) && !is_included("apps/web/src/x", &included));
+    }
+
+    #[test]
+    fn a_first_sync_sends_the_local_ignored_files_of_an_included_folder_instead_of_deleting_them() {
+        let edits = set(&["tmp/here.md"]);
+        let local = listing(&[("tmp/here.md", state(1, 10))]);
+        let remote = listing(&[("tmp/there.md", state(2, 20))]);
+        let unlisted = BTreeSet::new();
+        let same_content = BTreeSet::new();
+        let plan = plan(&Inputs { manifest: None, edits: Some(&edits), local: &local, remote: &remote, keys: EXACT, unlisted: &unlisted, same_content: &same_content });
+        assert_eq!(plan, Plan { push: paths(&["tmp/here.md"]), pull: paths(&["tmp/there.md"]), ..Plan::default() });
+    }
+
+    #[test]
     fn parse_modified_reads_seconds_with_up_to_nine_digits() {
         assert_eq!(parse_modified("12.5"), Some(12_500_000_000));
         assert_eq!(parse_modified("12"), Some(12_000_000_000));
@@ -1884,12 +1953,19 @@ mod tests {
         std::fs::write(worktree.join("new.txt"), "four").unwrap();
         std::fs::create_dir_all(worktree.join("ignored")).unwrap();
         std::fs::write(worktree.join("ignored/x.txt"), "x").unwrap();
-        let edits = local_edits(worktree, "refs/hunt/x/handoff", EXACT).await.unwrap();
+        let edits = local_edits(worktree, "refs/hunt/x/handoff", EXACT, &[]).await.unwrap();
         assert_eq!(edits, set(&["deleted.txt", "edited.txt", "new.txt"]));
-        assert!(local_edits(worktree, "refs/hunt/missing/handoff", EXACT).await.unwrap_err().contains("is missing"));
+        assert!(local_edits(worktree, "refs/hunt/missing/handoff", EXACT, &[]).await.unwrap_err().contains("is missing"));
+
+        // The ignored files of an included folder are here without having come from the VM, and they are listed.
+        let included = paths(&["ignored"]);
+        let edits = local_edits(worktree, "refs/hunt/x/handoff", EXACT, &included).await.unwrap();
+        assert_eq!(edits, set(&["deleted.txt", "edited.txt", "ignored/x.txt", "new.txt"]));
+        assert!(!list_local(worktree, &[]).await.unwrap().contains_key("ignored/x.txt"));
+        assert!(list_local(worktree, &included).await.unwrap().contains_key("ignored/x.txt"));
 
         // A file rewritten with the same content keeps its blob.
-        let local = list_local(worktree).await.unwrap();
+        let local = list_local(worktree, &[]).await.unwrap();
         let ids = content_ids(worktree, &[("kept.txt".to_string(), local["kept.txt"])]).await;
         let synced = |blob: &str| SyncedFile { local: state(0, 0), remote: state(0, 0), blob: Some(blob.to_string()) };
         let files = [("kept.txt".to_string(), synced(&ids["kept.txt"])), ("edited.txt".to_string(), synced("0000"))].into();
@@ -1905,7 +1981,7 @@ mod tests {
         std::fs::write(worktree.join("tracked.txt"), "one").unwrap();
         git::run_git(worktree, &["add", "tracked.txt"]).await.unwrap();
         std::fs::write(worktree.join("untracked.txt"), "two!").unwrap();
-        let listed = list_local(worktree).await.unwrap();
+        let listed = list_local(worktree, &[]).await.unwrap();
         assert_eq!(listed.keys().cloned().collect::<Vec<_>>(), paths(&["tracked.txt", "untracked.txt"]));
 
         let state_dir = tempfile::tempdir().unwrap();
@@ -2203,6 +2279,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_ignored_file_is_patched_in_only_inside_an_included_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path();
+        git::run_git(worktree, &["init", "-q"]).await.unwrap();
+        std::fs::write(worktree.join(".gitignore"), "tmp\ndist\n").unwrap();
+        std::fs::write(worktree.join("hunt.json"), r#"{"version":3,"remoteSyncInclude":["tmp"]}"#).unwrap();
+        let mut listing = list_local(worktree, &included_folders(worktree)).await.unwrap();
+        for folder in ["tmp", "dist"] {
+            std::fs::create_dir(worktree.join(folder)).unwrap();
+            std::fs::write(worktree.join(folder).join("new.md"), "new").unwrap();
+        }
+        patch_local(worktree, &mut listing, &set(&["tmp/new.md", "dist/new.md"])).await.unwrap();
+        assert_eq!(listing.keys().map(String::as_str).collect::<Vec<_>>(), [".gitignore", "hunt.json", "tmp/new.md"]);
+    }
+
+    #[tokio::test]
     async fn the_local_listing_is_patched_with_the_changed_paths_only() {
         let dir = tempfile::tempdir().unwrap();
         let worktree = dir.path();
@@ -2213,7 +2305,7 @@ mod tests {
         }
         std::fs::create_dir(worktree.join("dir")).unwrap();
         std::fs::write(worktree.join("dir/inner.txt"), "inner").unwrap();
-        let mut listing = list_local(worktree).await.unwrap();
+        let mut listing = list_local(worktree, &[]).await.unwrap();
         let kept = listing["kept.txt"];
         std::fs::write(worktree.join("edited.txt"), "edited, longer").unwrap();
         std::fs::remove_file(worktree.join("deleted.txt")).unwrap();

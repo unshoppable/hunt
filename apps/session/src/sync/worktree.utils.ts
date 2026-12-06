@@ -8,10 +8,13 @@ import { chmodSync, lutimesSync, mkdirSync, renameSync, rmdirSync, rmSync, symli
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { messageOf } from "../../../../libs/domain/src/shared/errors.utils.ts";
-import { inspect } from "./file-state.utils.ts";
+import { HuntJson } from "../session-config/hunt-json.value-object.ts";
+import { inspect, readRegularFile } from "./file-state.utils.ts";
 import type { FileWrite, LinkWrite } from "./sync-protocol.types.ts";
-import { ancestorsOf, splitNul } from "./worktree-paths.utils.ts";
+import { ancestorsOf, includedWithin, splitNul } from "./worktree-paths.utils.ts";
 
+/** The repository's configuration file at the top of the worktree. */
+export const HUNT_JSON = "hunt.json";
 const GIT_MAX_BUFFER = 1024 * 1024 * 1024;
 const FILE_MODE = 0o644;
 const EXECUTABLE_MODE = 0o755;
@@ -26,10 +29,29 @@ function git(root: string, args: string[], input?: string, okStatuses: number[] 
   return { status: result.status, stdout: result.stdout };
 }
 
-/** The files Git sees in the worktree, tracked and untracked but not ignored, optionally only those below `folders`. */
-export function listFiles(root: string, folders: string[] = []): string[] {
+/**
+ * The files the client syncs: those Git sees in the worktree, tracked and untracked but not ignored, and the ignored
+ * ones in the `included` folders; optionally only those below `folders`.
+ */
+export function listFiles(root: string, folders: string[] = [], included: readonly string[] = []): string[] {
   const pathspec = folders.length ? ["--", ...folders] : [];
-  return splitNul(git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", ...pathspec]).stdout);
+  const listed = splitNul(git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", ...pathspec]).stdout);
+  const ignoredIn = includedWithin(included, folders);
+  if (!ignoredIn.length) return listed;
+  return [...listed, ...splitNul(git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ignoredIn]).stdout)];
+}
+
+/**
+ * The folders whose ignored files sync as well: `remoteSyncInclude` of the worktree's hunt.json, none without the file
+ * or the field. Null while the file cannot be read as JSON, such as one that is being written.
+ */
+export function readRemoteSyncInclude(root: string): string[] | null {
+  try {
+    const file = readRegularFile(join(root, HUNT_JSON));
+    return file ? HuntJson.remoteSyncIncludeOf(JSON.parse(file.data.toString("utf8"))) : [];
+  } catch {
+    return null;
+  }
 }
 
 /** Which of `paths` (files or folders that exist) Git ignores; tracked files never count as ignored. */

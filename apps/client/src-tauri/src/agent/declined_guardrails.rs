@@ -51,10 +51,10 @@ pub fn declines_file(worktree: Option<&Path>) -> String {
         .unwrap_or_else(|| DEFAULT_DECLINES_FILE.to_string())
 }
 
-/// A file relative to the worktree as hunt.json accepts it (`ZodWorktreeFile` in
+/// A file or folder relative to the worktree as hunt.json accepts it (`ZodWorktreeFile` and `ZodWorktreeFolder` in
 /// `apps/session/src/session-config/hunt-json.rules.ts`): at most `MAX_DECLINES_FILE_LENGTH` characters, segments of
 /// letters, digits, `.`, `_` and `-`, none `.` or `..`.
-fn is_worktree_file(file: &str) -> bool {
+pub(crate) fn is_worktree_file(file: &str) -> bool {
     file.len() <= MAX_DECLINES_FILE_LENGTH
         && file.split('/').all(|segment| {
             !segment.is_empty()

@@ -9,6 +9,7 @@
  *     "version": 3,
  *     "adrDir": "docs/adr",
  *     "declinedGuardrailsFile": "docs/declined-guardrails.jsonl",
+ *     "remoteSyncInclude": ["tmp"],
  *     "modules": { "backend": "apps/backend", "web": "apps/web" },
  *     "swf": {
  *       "model": "claude-opus-5-5", "effort": "high", "maxGateRuns": 5, "humanReviewPaths": ["apps/backend/migrations/**"],
@@ -125,6 +126,11 @@
  * - `declinedGuardrailsFile`: optional, the file the client appends a guardrail suggestion to when the user declines
  *   it and that the guardrail skill greps; it follows the rules of a service's `cwd` and is
  *   `.claude/declined-guardrails.jsonl` without it. The VM only validates it.
+ * - `remoteSyncInclude`: optional, at most 16 folders, each following the rules of a service's `cwd`, whose files Git
+ *   ignores sync between a remote session's VM and its local worktree like the files Git lists (`"remoteSyncInclude":
+ *   ["tmp"]`), so that the client's editor shows what the agent writes there; without it ignored files stay on their
+ *   side. The client's file sync and the VM's sync helper read it, also from a file with other problems
+ *   (`remoteSyncIncludeOf`).
  * - `modules`: optional, at most 64 modules of the repository, each named like a service and given the folder that
  *   holds its files, which follows the rules of a service's `cwd` and is the folder of no other module; a module may
  *   lie inside another. The client's dependency diagram draws one area per module around its files and labels their
@@ -167,6 +173,7 @@ import {
   ZodProjectStatusName,
   ZodQuestionPrefix,
   ZodRemoteSecretReference,
+  ZodRemoteSyncInclude,
   ZodServiceName,
   ZodServicePlaceholder,
   ZodServicePort,
@@ -178,7 +185,7 @@ import { at, parseField, parseOptionalField, Problems, record } from "./problems
 import { ServiceConfig } from "./service-config.value-object.ts";
 import { SwfSettings } from "./swf-settings.value-object.ts";
 
-const ROOT_FIELDS = ["version", "adrDir", "guardrailSkill", "declinedGuardrailsFile", "modules", "swf", "services", "checks"];
+const ROOT_FIELDS = ["version", "adrDir", "guardrailSkill", "declinedGuardrailsFile", "remoteSyncInclude", "modules", "swf", "services", "checks"];
 const SWF_FIELDS = ["model", "effort", "maxGateRuns", "questionPrefix", "projectStatus", "mergeMethod", "humanReviewPaths", "steps", "skills"];
 const PROJECT_STATUS_FIELDS = ["inProgress", "inReview", "done"];
 const STEP_FIELDS = ["skill", "model", "effort", "maxReturns", "minSeverity", "checks"];
@@ -207,6 +214,8 @@ const ZodHuntJsonState = z
     guardrailSkill: z._default(z.nullable(ZodSkillName), null),
     /** The file of the declined guardrail suggestions relative to the worktree; null for the client's default. */
     declinedGuardrailsFile: z._default(z.nullable(ZodWorktreeFile), null),
+    /** The folders whose ignored files a remote session syncs as well, relative to the worktree. */
+    remoteSyncInclude: z._default(ZodRemoteSyncInclude, () => []),
     /** The settings of the poller's sessions; null without the `swf` section. */
     swf: z._default(z.nullable(SwfSettings.createParser()), null),
     /** In the order of the file. */
@@ -270,6 +279,15 @@ export class HuntJson extends ValueObject<typeof ZodHuntJsonState> {
     return { huntJson: new HuntJson(draft) };
   }
 
+  /**
+   * The usable `remoteSyncInclude` of `document` (the parsed file), whatever else is wrong with it: the file sync must
+   * not stop over a problem of another section. None without the field or when it breaks its rule.
+   */
+  static remoteSyncIncludeOf(document: unknown): string[] {
+    const result = ZodRemoteSyncInclude.safeParse(isRecord(document) ? document.remoteSyncInclude : undefined);
+    return result.success ? result.data : [];
+  }
+
   /** The settings of every step of the swf pipeline with the defaults applied; null without the `swf` section. */
   get stepSettings(): StepSettings | null {
     return this.swf?.resolve(this.checks.map((check) => check.name)) ?? null;
@@ -304,6 +322,7 @@ function parseRoot(document: unknown, problems: Problems): HuntJsonDraft | undef
   const adrDir = parseOptionalField(ZodWorktreeFolder, root.adrDir, "adrDir", problems);
   const guardrailSkill = parseOptionalField(ZodSkillName, root.guardrailSkill, "guardrailSkill", problems);
   const declinedGuardrailsFile = parseOptionalField(ZodWorktreeFile, root.declinedGuardrailsFile, "declinedGuardrailsFile", problems);
+  const remoteSyncInclude = parseOptionalField(ZodRemoteSyncInclude, root.remoteSyncInclude, "remoteSyncInclude", problems);
   // Validated only: the client's dependency diagram reads the modules, the VM does not.
   checkModules(root.modules, problems);
   return {
@@ -311,6 +330,7 @@ function parseRoot(document: unknown, problems: Problems): HuntJsonDraft | undef
     adrDir,
     guardrailSkill,
     declinedGuardrailsFile,
+    remoteSyncInclude,
     swf: parseSwf(root.swf, declaredNames(root.checks), problems),
     services: parseServices(root.services, problems),
     checks: parseChecks(root.checks, problems),

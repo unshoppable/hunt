@@ -952,7 +952,10 @@ writes; the VM only validates it. An optional `guardrailSkill` names the Claude 
 button invokes (`"guardrailSkill": "team-lessons"`, `guardrail` without it; see "Guardrails"); the VM only validates
 the name. An optional `declinedGuardrailsFile` names the file "Decline" appends a guardrail suggestion to
 (`"declinedGuardrailsFile": "docs/declined-guardrails.jsonl"`, `.claude/declined-guardrails.jsonl` without it); the VM
-only validates it. An optional `modules` section names up to 64 modules of the repository with the folder of each
+only validates it. An optional `remoteSyncInclude` names up to 16 folders whose ignored files a remote session syncs
+like the files Git lists (`"remoteSyncInclude": ["tmp"]`), so that the editor shows what the agent writes there; the
+client reads it from the local worktree and the VM's sync helper from the VM's, both also from a file with other
+problems. An optional `modules` section names up to 64 modules of the repository with the folder of each
 (`"modules": {"backend": "apps/backend", "web": "apps/web"}`), a module inside another allowed: the dependency diagram
 of the Architecture tab draws one area per module around its files, labels their folders with its name and leaves a
 file outside every module without an area. Without the section it derives the modules from the paths (the folder
@@ -1171,13 +1174,16 @@ While a remote session is connected, Hunt syncs its files between the worktree o
 both directions (`apps/client/src-tauri/src/remote/sync.rs`, triggered by `apps/client/src-tauri/src/session/sync.rs`),
 so the *Diff*, *Editor*, *Architecture* and *PR Description* tabs work as for a local session, next to
 *Terminal*, and edits made here reach the agent. Each side lists the files Git sees there (tracked and untracked, not
-ignored, so no `node_modules` or `.env*`) with size, modification time, execute bit and whether they are links; the
+ignored, so no `node_modules` or `.env*`) and the ignored files in the folders the repository's `hunt.json` names as
+`remoteSyncInclude` (`"remoteSyncInclude": ["tmp"]`; the contract below), with size, modification time, execute bit
+and whether they are links; the
 state after the last sync, kept in `remote-sync/<id>.json` in the app data folder, tells which side changed a file. A
 file changed here goes to the VM, also when the agent changed it too (the local version wins), unless its content is
 still the one of the last sync; a file changed only on the VM comes here; deletions follow the same rule; equal size,
 modification second and mode count as in sync. Before the first sync, a file counts as changed here only when it
 differs from the snapshot both sides started from (`refs/hunt/<id>/handoff`, or for an adopted session
-`refs/hunt/<id>/adopted`); otherwise it takes the VM's version. Later, a file without a recorded state counts as
+`refs/hunt/<id>/adopted`) or is an ignored file of a `remoteSyncInclude` folder, which no snapshot holds; otherwise it
+takes the VM's version. Later, a file without a recorded state counts as
 changed here only when it exists here in another state than when the sync left it alone; one that is missing here comes
 from the VM.
 A file that exists on a side without being listed there (other ignore rules on the Mac and the VM) is never touched.
@@ -1246,10 +1252,12 @@ conversion (`core.autocrlf`) makes the two sides' contents differ, so it should 
 The live sync runs over a channel to a helper on the VM that the client starts over the session's shared SSH
 connection and keeps open (`sudo -n -u agent /opt/hunt/node/bin/node /srv/hunt/current/session/syncHelper.mjs
 <worktree>`, `apps/session/src/sync/`; client side `apps/client/src-tauri/src/remote/channel.rs`). The helper watches
-every folder of the worktree that Git does not ignore and speaks NDJSON on stdin and stdout
+every folder of the worktree that Git does not ignore, and those in or leading to a `remoteSyncInclude` folder of the
+VM's `hunt.json`, and speaks NDJSON on stdin and stdout
 (`apps/session/src/sync/sync-protocol.types.ts`): it reports changed files with their state and, up to 1 MiB, their content,
 applies the writes, links and deletions the client sends and acknowledges them without echoing them back, says when
-`HEAD` may have moved and asks for a full sync after a change of the ignore rules or a failed watch. The local watcher
+`HEAD` may have moved and asks for a full sync after a change of the ignore rules, of `remoteSyncInclude` or a failed
+watch. The local watcher
 reports paths after 50 ms. A live sync plans like a full one, from both listings as the last sync left them with only
 the reported paths replaced, and moves small files through the channel and larger ones with rsync; measured with
 7,373 files at the round trip of IAP, a change takes about 80 ms from the VM here and 50 ms the other way. When both

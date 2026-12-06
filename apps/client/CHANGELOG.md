@@ -1,3 +1,13 @@
+## 0.180.1 (2026-12-06)
+
+### 🩹 Fixes
+
+- **client:** drop the hint about the running pipeline from the chat of a swf session ([226368de](https://github.com/unshoppable/hunt/commit/226368de))
+
+### 🔥 Performance
+
+- **client:** keep the dependency diagram responsive with hundreds of edges ([87bd05d3](https://github.com/unshoppable/hunt/commit/87bd05d3))
+
 ## 0.180.0 (2026-12-06)
 
 ### 🚀 Features

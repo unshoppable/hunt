@@ -379,15 +379,6 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
           </div>
         </div>
       ) : null}
-      {/* The runner on the VM drives the pipeline whether or not a desktop is connected; each step restarts the relay, which drops and reconnects the chat. */}
-      {session.mode === "swf" && session.isLive && remote ? (
-        <div className="px-9 pt-2">
-          <p className="chat-column text-[13px] text-neutral-500">
-            The pipeline runs on while Hunt is connected: this chat shows the current step's conversation, starts afresh with every step and reconnects
-            by itself. A prompt you send here lands in that step's conversation.
-          </p>
-        </div>
-      ) : null}
       {session.isLive || isStarting ? null : remote ? (
         <div className="px-9 pt-2">
           <p className="chat-column text-[13px] text-neutral-500">

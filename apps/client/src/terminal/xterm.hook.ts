@@ -33,6 +33,29 @@ function terminalTheme(background: string): ITheme {
   return { ...ANSI_COLORS, background, foreground: "#d4d4d4", cursor: "#d4d4d4", cursorAccent: background, selectionBackground: "#4c8bf580" };
 }
 
+/**
+ * `event` as a press with ⌥ held, which makes xterm.js select (`macOptionClickForcesSelection`) instead of reporting
+ * the press to a program that takes the mouse.
+ */
+function withOptionKey(event: MouseEvent): MouseEvent {
+  return new MouseEvent(event.type, {
+    bubbles: true,
+    cancelable: true,
+    view: event.view,
+    detail: event.detail,
+    button: event.button,
+    buttons: event.buttons,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    screenX: event.screenX,
+    screenY: event.screenY,
+    shiftKey: event.shiftKey,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    altKey: true,
+  });
+}
+
 /** The xterm.js view and its fit addon. */
 export type XtermView = { terminal: Terminal; fit: FitAddon };
 
@@ -44,11 +67,13 @@ function fitToHost(view: XtermView, host: HTMLElement): void {
 
 /**
  * An xterm.js view in `hostRef` once `isStarted`, disposed when the component unmounts; `null` before. It follows the
- * Terminal pane's font, line height and background and the size of its host. ⌘C copies its selection, an OSC 52
- * selection of tmux reaches the clipboard, ⌘click opens a link. A read-only view takes no input and shows no cursor
- * blink. Returns the view and the background, which the host's padding should share.
+ * Terminal pane's font, line height and background and the size of its host. A drag with the left button selects in
+ * xterm.js itself, also in a tmux view that takes the mouse, so the selection looks and stays like one of a plain
+ * terminal; tmux gets the wheel only. ⌘C copies the selection, an OSC 52 selection of tmux reaches the clipboard,
+ * ⌘click opens a link. It never disables input: xterm.js would drop the mouse reports with it, and a tmux view could
+ * not scroll. Returns the view and the background, which the host's padding should share.
  */
-export function useXterm(hostRef: RefObject<HTMLDivElement | null>, { isStarted, isReadOnly }: { isStarted: boolean; isReadOnly: boolean }) {
+export function useXterm(hostRef: RefObject<HTMLDivElement | null>, { isStarted }: { isStarted: boolean }) {
   const fontFamily = useSettingsStore((state) => state.panes.terminal.fontFamily);
   const fontSize = useSettingsStore((state) => state.panes.terminal.fontSize);
   const lineHeight = useSettingsStore((state) => state.panes.terminal.lineHeight);
@@ -72,8 +97,7 @@ export function useXterm(hostRef: RefObject<HTMLDivElement | null>, { isStarted,
       fontSize: appearance.fontSize,
       lineHeight: appearance.lineHeight,
       theme: terminalTheme(appearance.background),
-      cursorBlink: !isReadOnly,
-      disableStdin: isReadOnly,
+      cursorBlink: true,
       macOptionClickForcesSelection: true,
       scrollback: 5000,
     });
@@ -100,15 +124,24 @@ export function useXterm(hostRef: RefObject<HTMLDivElement | null>, { isStarted,
       }
       return true;
     });
+    // In the capture phase, before xterm.js sees the press: it reports a plain one to tmux, whose selection is gone on release.
+    const selectOnPress = (event: MouseEvent) => {
+      if (event.button !== 0 || event.altKey || !event.isTrusted) return;
+      event.stopPropagation();
+      event.preventDefault();
+      event.target?.dispatchEvent(withOptionKey(event));
+    };
+    host.addEventListener("mousedown", selectOnPress, true);
     terminal.open(host);
     const created = { terminal, fit };
     fitToHost(created, host);
     setView(created);
     return () => {
       setView(null);
+      host.removeEventListener("mousedown", selectOnPress, true);
       terminal.dispose();
     };
-  }, [hostRef, isStarted, isReadOnly]);
+  }, [hostRef, isStarted]);
 
   useEffect(() => {
     const host = hostRef.current;

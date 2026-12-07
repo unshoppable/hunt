@@ -12,7 +12,7 @@ import { useXterm } from "./xterm.hook";
 /** Waits this long after the last size change before the remote programs learn the new size and redraw. */
 const RESIZE_DELAY_MS = 80;
 
-/** Hides the cursor of a service's log: it takes no input, so a cursor would suggest that it does. */
+/** Hides the cursor of a service's terminal: its log takes no input, so a cursor would suggest that it does; tmux shows its own while the service runs. */
 const HIDE_CURSOR = "\u001b[?25l";
 
 type TerminalStatus = { state: "connecting" } | { state: "open" } | { state: "ended"; message: string };
@@ -20,12 +20,11 @@ type TerminalStatus = { state: "connecting" } | { state: "open" } | { state: "en
 const CONNECTING: TerminalStatus = { state: "connecting" };
 
 /**
- * One terminal of the session `sessionId`, showing `target`: a service's log on the VM of a remote session, read-only,
- * or a tmux window on the VM or this Mac, which takes input. It connects the first time it is shown and stays connected
+ * One terminal of the session `sessionId`, showing `target`: a service on the VM of a remote session (its tmux session,
+ * which takes input, while it runs; else its log, which takes none) or a tmux window on the VM or this Mac, which takes input. It connects the first time it is shown and stays connected
  * while hidden, so switching tabs keeps it; it ends when it unmounts. Each new value of `focusRequest` focuses it once while it is visible. Font,
  * line height and background follow the Terminal pane's settings. While it has the focus, it takes every key it understands (Escape
- * included) and stops the event, so the window's shortcuts do not see them; ⌘C copies its selection, a mouse selection
- * in a tmux window reaches the clipboard too, ⌘V pastes through the Edit menu, ⌘click opens a link.
+ * included) and stops the event, so the window's shortcuts do not see them; a drag selects and ⌘C copies the selection, ⌘V pastes through the Edit menu, ⌘click opens a link.
  */
 export function TerminalView({
   sessionId,
@@ -49,8 +48,7 @@ export function TerminalView({
   const process = target.kind === "service" ? target.name : target.id;
   /** The machine of a window; null for a service. */
   const windowMachine = target.kind === "window" ? target.machine : null;
-  const isReadOnly = !windowMachine;
-  const { view, background } = useXterm(hostRef, { isStarted, isReadOnly });
+  const { view, background } = useXterm(hostRef, { isStarted });
 
   useEffect(() => {
     if (isVisible) {

@@ -126,7 +126,7 @@ pub async fn kill_window(ssh: &Ssh, id: &str) -> Result<(), String> {
 
 /// The command a terminal runs on the VM to show `process`, as the user `agent`: a running service's tmux session in a
 /// view of its own (`tmux::session_view_args`), else its log from its last lines on, followed across the rename at the
-/// service's next start; or a window in a view of its own (`tmux::view_args`).
+/// service's next start, on a terminal that neither echoes typed keys nor turns Ctrl-C into a signal; or a window in a view of its own (`tmux::view_args`).
 fn remote_command(process: &TerminalTarget, view: &str) -> Result<String, String> {
     match process {
         TerminalTarget::Service { name } => {
@@ -140,7 +140,7 @@ fn remote_command(process: &TerminalTarget, view: &str) -> Result<String, String
             let attach = shell_command(&attach[0], &attach[1..].iter().map(String::as_str).collect::<Vec<_>>());
             let has_session = shell_command("tmux", &["-S", &socket, "has-session", "-t", &session]);
             let follow = shell_command("tail", &["-n", LOG_LINES, "-F", "--", &format!("logs/{name}.log")]);
-            Ok(as_agent(&["sh", "-c", &format!("if {has_session} 2>/dev/null; then exec {attach}; else exec {follow}; fi")]))
+            Ok(as_agent(&["sh", "-c", &format!("if {has_session} 2>/dev/null; then exec {attach}; else stty -echo -isig; exec {follow}; fi")]))
         }
         TerminalTarget::Window { id, machine: Machine::Vm } => {
             let mut args = vec!["tmux".to_string()];
@@ -171,7 +171,7 @@ mod tests {
              then exec tmux -S /run/hunt-service-web-api/tmux -u new-session -t =web-api -s hunt-view-1 \
              '\\'';'\\'' set-option -t hunt-view-1 destroy-unattached on '\\'';'\\'' set-option -t hunt-view-1 status off \
              '\\'';'\\'' set-option -t hunt-view-1 mouse on; \
-             else exec tail -n 5000 -F -- logs/web-api.log; fi'"
+             else stty -echo -isig; exec tail -n 5000 -F -- logs/web-api.log; fi'"
         );
         let window = TerminalTarget::Window { id: "@12".into(), machine: Machine::Vm };
         assert_eq!(

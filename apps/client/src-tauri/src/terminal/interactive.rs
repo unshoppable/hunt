@@ -31,7 +31,7 @@ const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TerminalTarget {
-    /// The log of the hunt.json service `name` on the VM, read-only.
+    /// The hunt.json service `name` on the VM: its tmux session while it runs, else its log.
     Service { name: String },
     /// The window `id` of the tmux session `app` on `machine`.
     Window { id: String, machine: Machine },

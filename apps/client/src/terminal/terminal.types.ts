@@ -1,7 +1,7 @@
 /** Where a tmux window runs: on the session VM or in the family's tmux server on this Mac (mirror of `Machine` in src-tauri/src/terminal/tmux.rs). */
 export type Machine = "vm" | "desktop";
 
-/** What a terminal shows: the log of a hunt.json service on the VM, read-only, or a window of the tmux session `app` on `machine`. */
+/** What a terminal shows: a hunt.json service on the VM (its tmux session while it runs, else its log), or a window of the tmux session `app` on `machine`. */
 export type TerminalTarget = { kind: "service"; name: string } | { kind: "window"; id: string; machine: Machine };
 
 /**

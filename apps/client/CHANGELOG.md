@@ -1,3 +1,9 @@
+## 0.180.2 (2026-12-07)
+
+### 🩹 Fixes
+
+- **client:** select and copy with the mouse in every terminal ([7b33b74d](https://github.com/unshoppable/hunt/commit/7b33b74d))
+
 ## 0.180.1 (2026-12-06)
 
 ### 🩹 Fixes

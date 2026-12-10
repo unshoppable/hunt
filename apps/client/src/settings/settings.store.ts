@@ -377,6 +377,11 @@ type SettingsState = {
   showSummary: boolean;
   /** Whether deleting a session asks for confirmation first; the dialog's "Don't ask again" turns it off. */
   confirmSessionDelete: boolean;
+  /**
+   * Whether the main window shows only the chat and, to its right, the preview of the session's app, for people who
+   * do not work with code: no inspector tabs, the session list collapsed to its rail.
+   */
+  vibeMode: boolean;
   remote: RemoteSettings;
   /** The bindings of the commands in keymap-commands.data.ts; persisted as the ones the user changed. */
   keymap: Keymap;
@@ -414,6 +419,7 @@ type SettingsState = {
   resetFolderIconRules: () => void;
   toggleSummary: () => void;
   setConfirmSessionDelete: (confirm: boolean) => void;
+  setVibeMode: (isVibeMode: boolean) => void;
   setRemote: (patch: Partial<RemoteSettings>) => void;
   setKeyBindings: (id: CommandId, shortcuts: readonly Shortcut[]) => void;
   resetKeymap: () => void;
@@ -463,6 +469,7 @@ export type PersistedState = {
   folderIconRules?: FolderIconRule[];
   showSummary?: boolean;
   confirmSessionDelete?: boolean;
+  vibeMode?: boolean;
   remote?: Partial<RemoteSettings>;
   keymap?: StoredKeymap;
 };
@@ -700,6 +707,7 @@ export const useSettingsStore = create<SettingsState>()(
       folderIconRules: DEFAULT_FOLDER_ICON_RULES,
       showSummary: true,
       confirmSessionDelete: true,
+      vibeMode: false,
       remote: DEFAULT_REMOTE,
       keymap: Keymap.defaults(),
       setPaneSetting: (pane, key, value) =>
@@ -776,6 +784,7 @@ export const useSettingsStore = create<SettingsState>()(
       resetFolderIconRules: () => set({ folderIconRules: DEFAULT_FOLDER_ICON_RULES }),
       toggleSummary: () => set((state) => ({ showSummary: !state.showSummary })),
       setConfirmSessionDelete: (confirmSessionDelete) => set({ confirmSessionDelete }),
+      setVibeMode: (vibeMode) => set({ vibeMode }),
       setRemote: (patch) => set((state) => ({ remote: normalizeRemote({ ...state.remote, ...patch }) })),
       setKeyBindings: (id, shortcuts) => set((state) => ({ keymap: state.keymap.with(id, shortcuts) })),
       resetKeymap: () => set({ keymap: Keymap.defaults() }),
@@ -810,6 +819,7 @@ export const useSettingsStore = create<SettingsState>()(
         folderIconRules: state.folderIconRules,
         showSummary: state.showSummary,
         confirmSessionDelete: state.confirmSessionDelete,
+        vibeMode: state.vibeMode,
         remote: state.remote,
         keymap: state.keymap,
       }),

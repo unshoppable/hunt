@@ -113,6 +113,8 @@ export function NewSessionView({
   /** Set when the user chose a repository: the session starts as soon as the repository's branches are known. */
   const [startsWhenLoaded, setStartsWhenLoaded] = useState(false);
   const [view, setView] = useState<View>("start");
+  /** Vibe mode starts plain sessions only: the lists of pull requests and remote sessions stay out of reach. */
+  const isVibeMode = useSettingsStore((state) => state.vibeMode);
   /** Which repository menu is open: the one under the heading's repository name or the one in the target bar. */
   const [repoMenu, setRepoMenu] = useState<"heading" | "bar" | null>(null);
   const headingRepoButtonRef = useRef<HTMLButtonElement>(null);
@@ -464,7 +466,7 @@ export function NewSessionView({
         <span data-tauri-drag-region="" className="truncate text-neutral-400">{projectName ?? "No repository"}</span>
         <span data-tauri-drag-region="" className="text-neutral-600">/</span>
         <span data-tauri-drag-region="" className="truncate font-semibold">{parent ? `New sub session of ${parent.title}` : "New session"}</span>
-        {!parent ? (
+        {!parent && !isVibeMode ? (
           <span className="ml-auto flex items-center gap-2">
             <button
               type="button"

@@ -1279,3 +1279,9 @@ body,
   outline: 2px solid #3574f080;
   outline-offset: 1px;
 }
+
+/* The embedded app of vibe mode's preview would swallow the pointer of a pane drag that passes over it, so the
+   separator would stop following; while a separator is dragged the frame takes no pointer events. */
+body:has([data-separator="active"]) .preview-frame {
+  pointer-events: none;
+}

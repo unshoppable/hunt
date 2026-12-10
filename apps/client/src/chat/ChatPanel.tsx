@@ -81,6 +81,7 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
   /** The connect to the VM of a locked worktree, which runs on its own (see `useVmConnect`); `lock` says why it is locked. */
   const { ownerId, lock, isConnecting, hasConnectFailed, stepLabel } = useVmConnect(sessionId);
   const chat = useHuntStore((state) => state.chats[sessionId]);
+  const isVibeMode = useSettingsStore((state) => state.vibeMode);
   const unreadAfterMessageId = useHuntStore((state) => (state.unreadLine?.sessionId === sessionId ? state.unreadLine.afterMessageId : null));
   const isCreating = useHuntStore((state) => state.creatingIds.includes(sessionId));
   const sendPrompt = useHuntStore((state) => state.sendPrompt);
@@ -250,13 +251,18 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
             Question
           </Chip>
         ) : null}
-        {worktreeRemote ? null : <OpenInWebstormButton sessionId={sessionId} disabled={isCreating} />}
-        <RemoteToggle sessionId={sessionId} />
-        <button type="button" onClick={() => void openGuardrailsWindow(sessionId)} disabled={isCreating} className={SECONDARY_BUTTON_MD}>
-          <ShieldIcon />
-          Guardrails
-        </button>
-        <SessionSummaryToggle />
+        {/* Vibe mode shows none of the tools for people who work with the code. */}
+        {isVibeMode ? null : (
+          <>
+            {worktreeRemote ? null : <OpenInWebstormButton sessionId={sessionId} disabled={isCreating} />}
+            <RemoteToggle sessionId={sessionId} />
+            <button type="button" onClick={() => void openGuardrailsWindow(sessionId)} disabled={isCreating} className={SECONDARY_BUTTON_MD}>
+              <ShieldIcon />
+              Guardrails
+            </button>
+            <SessionSummaryToggle />
+          </>
+        )}
       </header>
 
       <SessionSummary
@@ -420,18 +426,16 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
               ) : chat?.contextUsage ? (
                 <ContextMeter usage={chat.contextUsage} tokensUsed={session.tokensUsed} />
               ) : null}
-              <SaveGuardrailButton
-                suggestion={guardrailSuggestion}
-                isDisabled={hasPermission}
-                onOpen={(bounds) => void openGuardrailChat(bounds)}
-              />
+              {isVibeMode ? null : (
+                <SaveGuardrailButton suggestion={guardrailSuggestion} isDisabled={hasPermission} onOpen={(bounds) => void openGuardrailChat(bounds)} />
+              )}
             </div>
           ) : null
         }
         modeId={remote ? null : modeId}
         modes={modes}
         configSelects={configSelects}
-        context={session.acpSessionId ? <LoadedContextButton sessionId={sessionId} onOpenFile={(path) => openInEditor({ path })} /> : null}
+        context={session.acpSessionId && !isVibeMode ? <LoadedContextButton sessionId={sessionId} onOpenFile={(path) => openInEditor({ path })} /> : null}
         commands={[CLEAR_COMMAND, ...(chat?.commands ?? [])]}
         onSend={(text, images) => {
           selectAgent(sessionId, null);

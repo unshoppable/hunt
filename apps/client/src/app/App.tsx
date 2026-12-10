@@ -38,6 +38,8 @@ import { isAnyCheckRunning } from "../checks/checks.utils";
 import type { ChecksStatus } from "../checks/checks.types";
 import { DesktopPanel } from "../desktop/DesktopPanel";
 import { useAppPages } from "../preview/app-pages.hook";
+import { PreviewPanel } from "../preview/PreviewPanel";
+import type { PreviewPhase } from "../preview/vibe-preview.utils";
 import { browserButtonTitle, remoteAppPages } from "../preview/app-pages.utils";
 import { keepPopupWindowsWarm } from "../ui/detached-popup.utils";
 import { usePopupRequest } from "../ui/popup-request.hook";
@@ -58,10 +60,13 @@ import { BranchIcon, CodeIcon, DiagramIcon, DiffIcon, FactoryIcon, GlobeIcon, Sp
 import { shortcutCommand } from "../ui/shortcuts.utils";
 import { StatusToasts } from "../ui/StatusToasts";
 import { TabButton, type TabDot } from "../ui/TabButton";
+import { readPaneSizes } from "../ui/pane-sizes.utils";
 import { restoreWindowBounds } from "../ui/window-bounds.utils";
 import { useRememberWindowBounds } from "../ui/window-bounds.hook";
 import { useAccountsSync, useAgentPreferencesSync, useAnnotationDelivery, useBackendEvents, usePaneStyles, useRemoteSettingsSync, useSettingsSync } from "./window-bootstrap.hook";
 import { NoLocalWorktree } from "./NoLocalWorktree";
+import { useVibePreview } from "./vibe-preview.hook";
+import { useSettingsStore } from "../settings/settings.store";
 
 /** How often the sidebar re-reads the gateway's listing, as often as the gateway's poller updates the agent states in it. */
 const REMOTE_AGENT_POLL_MS = 30_000;
@@ -72,8 +77,13 @@ const CHAT_MIN_WIDTH = 480;
 /** Narrowest inspector that keeps the diff tab's changelist at its minimum beside a viewer of the same width. */
 const INSPECTOR_MIN_WIDTH = CHANGE_LIST_MIN_WIDTH * 2;
 const PANE_TOGGLE_COMMANDS = ["app.toggleSessions", "app.toggleChat"] as const;
+/** The pane group of the full window and the one of vibe mode, which remembers pane sizes of its own. */
+const PANES_GROUP = "hunt-panes";
+const VIBE_PANES_GROUP = "hunt-vibe-panes";
 
 export function App() {
+  /** Vibe mode: the window shows only the chat and the preview of the session's app (see `vibeMode` in settings/settings.store.ts). */
+  const isVibeMode = useSettingsStore((state) => state.vibeMode);
   const refreshSessions = useHuntStore((state) => state.refreshSessions);
   const syncRemoteSessions = useHuntStore((state) => state.syncRemoteSessions);
   const loadAllChats = useHuntStore((state) => state.loadAllChats);
@@ -123,7 +133,7 @@ export function App() {
    * The frontend services of the shown session that run, on this Mac or, as the preview of its family's session says,
    * on its VM; "Browser" opens a tab for each and names them in its tooltip.
    */
-  const localAppPages = useAppPages(shownSessionId && !familyRemoteInstance ? shownSessionId : null);
+  const localAppPages = useAppPages(shownSessionId && !familyRemoteInstance && !isVibeMode ? shownSessionId : null);
   const appPages = useMemo(() => (familyRemoteInstance ? remoteAppPages(activePreviewStatus) : localAppPages), [familyRemoteInstance, activePreviewStatus, localAppPages]);
   const ideLayout = useIdeStore((state) => (activeSessionId ? state.sessions[activeSessionId]?.layout : null) ?? EMPTY_IDE_SESSION.layout);
   const openPaths = useMemo(() => [...new Set(ideLayout.panes.flatMap((pane) => pane.tabs))], [ideLayout]);
@@ -154,14 +164,14 @@ export function App() {
   const toggleChat = () => (isChatCollapsed ? chatPanel.current?.expand() : chatPanel.current?.collapse());
   const sessionsToggle = <PaneToggle isOpen={!isSessionsCollapsed} name="sessions" shortcutId="app.toggleSessions" onToggle={toggleSessions} />;
   const chatToggle = <PaneToggle isOpen={!isChatCollapsed} name="chat" shortcutId="app.toggleChat" onToggle={toggleChat} />;
-  const paneToggles = useRef({ toggleSessions, toggleChat });
-  paneToggles.current = { toggleSessions, toggleChat };
+  const paneToggles = useRef({ toggleSessions, toggleChat, isVibeMode });
+  paneToggles.current = { toggleSessions, toggleChat, isVibeMode };
 
-  // ⌘1 / ⌘2 (keymap defaults) collapse or restore the session list and the chat like their toggles.
+  // ⌘1 / ⌘2 (keymap defaults) collapse or restore the session list and the chat like their toggles; vibe mode keeps the chat open.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const command = event.defaultPrevented ? null : shortcutCommand(event, PANE_TOGGLE_COMMANDS);
-      if (!command) return;
+      if (!command || (command === "app.toggleChat" && paneToggles.current.isVibeMode)) return;
       event.preventDefault();
       runPaneToggle(command === "app.toggleSessions" ? paneToggles.current.toggleSessions : paneToggles.current.toggleChat);
     }
@@ -171,7 +181,18 @@ export function App() {
   /** Find or Replace in Files, starting with the text that was selected in the editor (`null`: the last query). */
   const findInFiles = usePopupRequest<FindInFilesRequest>();
   const hasLocalWorktree = !isCreatingActive && hasActiveWorktree;
-  const canSearchFiles = Boolean(activeSessionId) && !draft && hasLocalWorktree;
+  /** Vibe mode has no editor to open a found file in. */
+  const canSearchFiles = Boolean(activeSessionId) && !draft && hasLocalWorktree && !isVibeMode;
+  /** Vibe mode previews the app of the shown session once its worktree is on this Mac; a session on a VM has no embedded preview. */
+  const vibePreview = useVibePreview(isVibeMode && shownSessionId && !activeRemoteInstance && hasLocalWorktree ? shownSessionId : null);
+  const previewPhase: PreviewPhase = vibePreview.phase ?? { kind: !shownSessionId ? "noSession" : activeRemoteInstance ? "remote" : "preparing" };
+
+  // Vibe mode opens with the session list collapsed to its rail until the user has sized its panes.
+  useEffect(() => {
+    if (isVibeMode && !readPaneSizes(VIBE_PANES_GROUP)) {
+      runPaneToggle(() => sessionsPanel.current?.collapse());
+    }
+  }, [isVibeMode, sessionsPanel]);
   /** A local session has no desktop, a session without a pull request no description, one not of the swf poller no factory; they show the diff instead. */
   const rightTab = hasInspectorTab(storedTab, { isOnVm: Boolean(activeRemoteInstance), isReviewingPullRequest, isFactory }) ? storedTab : "diff";
 
@@ -263,7 +284,8 @@ export function App() {
   return (
     <>
       <PersistentGroup
-        id="hunt-panes"
+        key={isVibeMode ? VIBE_PANES_GROUP : PANES_GROUP}
+        id={isVibeMode ? VIBE_PANES_GROUP : PANES_GROUP}
         fillPane="inspector"
         groupRef={mainGroup}
         toggleOnlyPanes={{ sessions: SESSIONS_MIN_WIDTH, chat: CHAT_MIN_WIDTH }}
@@ -307,103 +329,107 @@ export function App() {
             ) : (
               <NewSessionView key={draft?.parentId ?? ""} parentId={draft?.parentId ?? null} initialError={draft?.error} initialPrompt={draft?.prompt} />
             )}
-            <div className={`absolute top-12 right-3 ${PANE_TOGGLE_ROW}`}>{chatToggle}</div>
+            {isVibeMode ? null : <div className={`absolute top-12 right-3 ${PANE_TOGGLE_ROW}`}>{chatToggle}</div>}
           </section>
         </Panel>
         <PaneSeparator />
         <Panel id="inspector" minSize={INSPECTOR_MIN_WIDTH} className="flex">
-          <aside className="flex min-w-0 flex-1 flex-col bg-(--surface-inspector)">
-            <nav data-tauri-drag-region="" className={`${HEADER_BAR} gap-1 border-b border-(--line) px-2`}>
-              <TabButton isActive={rightTab === "diff"} onClick={() => setRightTab("diff")} icon={<DiffIcon />} label="Diff" commentCount={reviewCommentCount} />
-              <TabButton isActive={rightTab === "git"} onClick={() => setRightTab("git")} icon={<BranchIcon />} label="Git" />
-              <TabButton isActive={rightTab === "editor"} onClick={() => setRightTab("editor")} icon={<CodeIcon className="size-3.5" />} label="Editor" />
-              <TabButton isActive={rightTab === "graph"} onClick={() => setRightTab("graph")} icon={<DiagramIcon />} label="Architecture" />
-              {isReviewingPullRequest ? (
-                <TabButton isActive={rightTab === "pullRequest"} onClick={() => setRightTab("pullRequest")} icon={<PullRequestIcon />} label="PR Description" />
-              ) : null}
-              {activeRemoteInstance ? (
-                <TabButton isActive={rightTab === "desktop"} onClick={() => setRightTab("desktop")} icon={<MonitorIcon />} label="Desktop" />
-              ) : null}
-              <TabButton
-                isActive={rightTab === "checks"}
-                onClick={() => setRightTab("checks")}
-                icon={<TaskListIcon className="size-3.5" />}
-                label="Checks"
-                dot={checksDot}
-              />
-              <TabButton
-                isActive={rightTab === "terminal"}
-                onClick={() => setRightTab("terminal")}
-                icon={<TerminalIcon />}
-                label="Terminal"
-                dot={isTerminalBusy ? PROCESS_RUNNING_DOT : null}
-              />
-              {isFactory ? <TabButton isActive={rightTab === "factory"} onClick={() => setRightTab("factory")} icon={<FactoryIcon />} label="Factory" /> : null}
-              {shownSessionId ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpeningBrowserId(shownSessionId);
-                    void openBrowser(shownSessionId).finally(() => setOpeningBrowserId((id) => (id === shownSessionId ? null : id)));
-                  }}
-                  disabled={isCreatingActive || isOpeningBrowser}
-                  aria-busy={isOpeningBrowser}
-                  title={browserButtonTitle(appPages, Boolean(familyRemoteInstance))}
-                  className={`${TAB_BUTTON} gap-1.5 ${TAB_INACTIVE} disabled:cursor-default disabled:bg-transparent disabled:text-neutral-400 disabled:opacity-40`}
-                >
-                  {isOpeningBrowser ? <Spinner className="size-3.5" /> : <GlobeIcon />}
-                  Browser
-                </button>
-              ) : null}
-            </nav>
-            <div className="min-h-0 flex-1">
-              {isStartView && draft?.parentId ? (
-                <>
-                  {/* The start view of a sub session works in its parent's worktree already: every tab shows the parent's panel, only the Diff is empty, since the sub session has not changed anything yet. */}
-                  {rightTab === "diff" ? (
-                    <p className="p-3 text-[13px] text-neutral-500">No changes.</p>
-                  ) : rightTab === "git" ? (
-                    <GitPanel key={`git:${draft.parentId}`} scope={{ kind: "session", id: draft.parentId }} />
-                  ) : rightTab === "editor" ? (
-                    <IdePanel sessionId={draft.parentId} />
-                  ) : rightTab === "graph" ? (
-                    <ArchitecturePanel key={`graph:${draft.parentId}`} sessionId={draft.parentId} />
-                  ) : rightTab === "checks" ? (
-                    <ChecksPanel key={`checks:${draft.parentId}`} sessionId={draft.parentId} />
-                  ) : null}
-                  <TerminalPanel key={`terminal:${draft.parentId}`} sessionId={draft.parentId} isVisible={rightTab === "terminal"} />
-                </>
-              ) : isStartView && rightTab === "git" && startRepoPath ? (
-                <GitPanel key={`git:repo:${startRepoPath}`} scope={{ kind: "repo", path: startRepoPath }} />
-              ) : null}
-              {!activeSessionId || draft || isCreatingActive ? null : (
-                <>
-                  {/* The panels are siblings of one fragment, so their keys carry the tab as well as the session: a shared key would keep React from removing a panel that another tab replaced. */}
-                  {/* The Factory tab reads the pipeline's files pulled into the worktree and says itself when there are none, so it needs no worktree check. */}
-                  {rightTab === "desktop" || rightTab === "terminal" || rightTab === "factory" ? null : activeRemoteInstance && !hasActiveWorktree ? (
-                    <NoLocalWorktree sessionId={activeSessionId} />
-                  ) : rightTab === "diff" ? (
-                    <DiffPanel key={`diff:${activeSessionId}`} sessionId={activeSessionId} />
-                  ) : rightTab === "git" ? (
-                    <GitPanel key={`git:${activeSessionId}`} scope={{ kind: "session", id: activeSessionId }} />
-                  ) : rightTab === "editor" ? (
-                    <IdePanel sessionId={activeSessionId} />
-                  ) : rightTab === "pullRequest" ? (
-                    <PullRequestPanel key={`pullRequest:${activeSessionId}`} sessionId={activeSessionId} />
-                  ) : rightTab === "checks" ? (
-                    <ChecksPanel key={`checks:${activeSessionId}`} sessionId={activeSessionId} />
-                  ) : (
-                    <ArchitecturePanel key={`graph:${activeSessionId}`} sessionId={activeSessionId} />
-                  )}
-                  {isFactory && rightTab === "factory" ? <FactoryPanel key={`factory:${activeSessionId}`} sessionId={activeSessionId} /> : null}
-                  {/* The desktop stays mounted while another tab shows, so switching tabs keeps its stream; another session ends it. */}
-                  {activeRemoteInstance ? <DesktopPanel key={`desktop:${activeSessionId}`} sessionId={activeSessionId} isVisible={rightTab === "desktop"} /> : null}
-                  {/* The terminal stays mounted while another tab or another session of the family shows, so switching keeps its connection; tmux keeps its processes running in any case. */}
-                  <TerminalPanel key={`terminal:${terminalSessionId}`} sessionId={terminalSessionId ?? activeSessionId} isVisible={rightTab === "terminal"} />
-                </>
-              )}
-            </div>
-          </aside>
+          {isVibeMode ? (
+            <PreviewPanel key={shownSessionId ?? ""} pages={vibePreview.pages} phase={previewPhase} onRestart={vibePreview.restart} />
+          ) : (
+            <aside className="flex min-w-0 flex-1 flex-col bg-(--surface-inspector)">
+              <nav data-tauri-drag-region="" className={`${HEADER_BAR} gap-1 border-b border-(--line) px-2`}>
+                <TabButton isActive={rightTab === "diff"} onClick={() => setRightTab("diff")} icon={<DiffIcon />} label="Diff" commentCount={reviewCommentCount} />
+                <TabButton isActive={rightTab === "git"} onClick={() => setRightTab("git")} icon={<BranchIcon />} label="Git" />
+                <TabButton isActive={rightTab === "editor"} onClick={() => setRightTab("editor")} icon={<CodeIcon className="size-3.5" />} label="Editor" />
+                <TabButton isActive={rightTab === "graph"} onClick={() => setRightTab("graph")} icon={<DiagramIcon />} label="Architecture" />
+                {isReviewingPullRequest ? (
+                  <TabButton isActive={rightTab === "pullRequest"} onClick={() => setRightTab("pullRequest")} icon={<PullRequestIcon />} label="PR Description" />
+                ) : null}
+                {activeRemoteInstance ? (
+                  <TabButton isActive={rightTab === "desktop"} onClick={() => setRightTab("desktop")} icon={<MonitorIcon />} label="Desktop" />
+                ) : null}
+                <TabButton
+                  isActive={rightTab === "checks"}
+                  onClick={() => setRightTab("checks")}
+                  icon={<TaskListIcon className="size-3.5" />}
+                  label="Checks"
+                  dot={checksDot}
+                />
+                <TabButton
+                  isActive={rightTab === "terminal"}
+                  onClick={() => setRightTab("terminal")}
+                  icon={<TerminalIcon />}
+                  label="Terminal"
+                  dot={isTerminalBusy ? PROCESS_RUNNING_DOT : null}
+                />
+                {isFactory ? <TabButton isActive={rightTab === "factory"} onClick={() => setRightTab("factory")} icon={<FactoryIcon />} label="Factory" /> : null}
+                {shownSessionId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpeningBrowserId(shownSessionId);
+                      void openBrowser(shownSessionId).finally(() => setOpeningBrowserId((id) => (id === shownSessionId ? null : id)));
+                    }}
+                    disabled={isCreatingActive || isOpeningBrowser}
+                    aria-busy={isOpeningBrowser}
+                    title={browserButtonTitle(appPages, Boolean(familyRemoteInstance))}
+                    className={`${TAB_BUTTON} gap-1.5 ${TAB_INACTIVE} disabled:cursor-default disabled:bg-transparent disabled:text-neutral-400 disabled:opacity-40`}
+                  >
+                    {isOpeningBrowser ? <Spinner className="size-3.5" /> : <GlobeIcon />}
+                    Browser
+                  </button>
+                ) : null}
+              </nav>
+              <div className="min-h-0 flex-1">
+                {isStartView && draft?.parentId ? (
+                  <>
+                    {/* The start view of a sub session works in its parent's worktree already: every tab shows the parent's panel, only the Diff is empty, since the sub session has not changed anything yet. */}
+                    {rightTab === "diff" ? (
+                      <p className="p-3 text-[13px] text-neutral-500">No changes.</p>
+                    ) : rightTab === "git" ? (
+                      <GitPanel key={`git:${draft.parentId}`} scope={{ kind: "session", id: draft.parentId }} />
+                    ) : rightTab === "editor" ? (
+                      <IdePanel sessionId={draft.parentId} />
+                    ) : rightTab === "graph" ? (
+                      <ArchitecturePanel key={`graph:${draft.parentId}`} sessionId={draft.parentId} />
+                    ) : rightTab === "checks" ? (
+                      <ChecksPanel key={`checks:${draft.parentId}`} sessionId={draft.parentId} />
+                    ) : null}
+                    <TerminalPanel key={`terminal:${draft.parentId}`} sessionId={draft.parentId} isVisible={rightTab === "terminal"} />
+                  </>
+                ) : isStartView && rightTab === "git" && startRepoPath ? (
+                  <GitPanel key={`git:repo:${startRepoPath}`} scope={{ kind: "repo", path: startRepoPath }} />
+                ) : null}
+                {!activeSessionId || draft || isCreatingActive ? null : (
+                  <>
+                    {/* The panels are siblings of one fragment, so their keys carry the tab as well as the session: a shared key would keep React from removing a panel that another tab replaced. */}
+                    {/* The Factory tab reads the pipeline's files pulled into the worktree and says itself when there are none, so it needs no worktree check. */}
+                    {rightTab === "desktop" || rightTab === "terminal" || rightTab === "factory" ? null : activeRemoteInstance && !hasActiveWorktree ? (
+                      <NoLocalWorktree sessionId={activeSessionId} />
+                    ) : rightTab === "diff" ? (
+                      <DiffPanel key={`diff:${activeSessionId}`} sessionId={activeSessionId} />
+                    ) : rightTab === "git" ? (
+                      <GitPanel key={`git:${activeSessionId}`} scope={{ kind: "session", id: activeSessionId }} />
+                    ) : rightTab === "editor" ? (
+                      <IdePanel sessionId={activeSessionId} />
+                    ) : rightTab === "pullRequest" ? (
+                      <PullRequestPanel key={`pullRequest:${activeSessionId}`} sessionId={activeSessionId} />
+                    ) : rightTab === "checks" ? (
+                      <ChecksPanel key={`checks:${activeSessionId}`} sessionId={activeSessionId} />
+                    ) : (
+                      <ArchitecturePanel key={`graph:${activeSessionId}`} sessionId={activeSessionId} />
+                    )}
+                    {isFactory && rightTab === "factory" ? <FactoryPanel key={`factory:${activeSessionId}`} sessionId={activeSessionId} /> : null}
+                    {/* The desktop stays mounted while another tab shows, so switching tabs keeps its stream; another session ends it. */}
+                    {activeRemoteInstance ? <DesktopPanel key={`desktop:${activeSessionId}`} sessionId={activeSessionId} isVisible={rightTab === "desktop"} /> : null}
+                    {/* The terminal stays mounted while another tab or another session of the family shows, so switching keeps its connection; tmux keeps its processes running in any case. */}
+                    <TerminalPanel key={`terminal:${terminalSessionId}`} sessionId={terminalSessionId ?? activeSessionId} isVisible={rightTab === "terminal"} />
+                  </>
+                )}
+              </div>
+            </aside>
+          )}
         </Panel>
       </PersistentGroup>
       {fileSearch.request && canSearchFiles && activeSessionId ? (

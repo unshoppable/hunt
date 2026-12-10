@@ -566,6 +566,27 @@ once the service ended, *Start again* runs the command in it again, and *Stop* s
 every window, it logs to `.hunt/logs/desktop/<window name>.log`. `services_status` adds whether something accepts
 connections on the service's port; `services:changed` tells the main window about every start and stop.
 
+#### Vibe mode
+
+*Settings → Sessions → Vibe mode* (`vibeMode` in `apps/client/src/settings/settings.store.ts`) reduces the main window
+for people who do not work with code: the chat on the left and, in place of the inspector and its tabs, the preview of
+the session's app on the right (`apps/client/src/preview/PreviewPanel.tsx`), so the user sees at once what the agent
+builds. The session list starts collapsed to its rail; the panes keep sizes of their own (the group `hunt-vibe-panes`
+in `src/app/App.tsx`). The chat header's WebStorm, remote, Guardrails and summary buttons, the composer's "Guardrail"
+and "Context" buttons, the chat's pane toggle, the start view's "PR review" and "Remote sessions" lists and the file
+searches (⌘P, ⇧⌘F) are hidden.
+
+- **Preview**: the pane embeds, in an `<iframe>`, the frontend services of the worktree's `hunt.json` that accept
+  connections (`browser_pages`, asked every 1.5 s here), a tab each when there are several, with a reload button. It is
+  apart from the session's Chrome (see "Local browser"), which the agent still drives.
+- **Start**: Hunt starts the services of `hunt.json` itself (`src/app/vibe-preview.hook.ts`, `start_services`), once
+  per session and launch and as soon as the file declares some, so a project whose agent only now writes its
+  `hunt.json` gets its preview too. Until a page runs the pane says why not (`previewPhase` in
+  `src/preview/vibe-preview.utils.ts`): starting, no services declared, no service marked `"frontend": true`, a service
+  that ended or a failed start, the last two with a button that starts the services again.
+- **Limits**: a session on a VM has no embedded preview yet, and a service with `tls` shows only when the webview
+  trusts its certificate.
+
 #### Guardrails
 
 "Guardrails" in the chat header opens a window of its own over the repository's rules (`.claude/rules/*.md`,

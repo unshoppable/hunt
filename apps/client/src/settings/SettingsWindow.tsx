@@ -71,6 +71,7 @@ export function SettingsWindow() {
   const resetIconRules = useSettingsStore((state) => state.resetIconRules);
   const resetFolderIconRules = useSettingsStore((state) => state.resetFolderIconRules);
   const setConfirmSessionDelete = useSettingsStore((state) => state.setConfirmSessionDelete);
+  const setVibeMode = useSettingsStore((state) => state.setVibeMode);
   const resetDetachedPopups = useSettingsStore((state) => state.resetDetachedPopups);
   const resetKeymap = useSettingsStore((state) => state.resetKeymap);
   const [activePage, setActivePage] = useState<Page>(initialPage);
@@ -82,6 +83,7 @@ export function SettingsWindow() {
     resetIconRules();
     resetFolderIconRules();
     setConfirmSessionDelete(true);
+    setVibeMode(false);
     resetDetachedPopups();
     resetKeymap();
   };

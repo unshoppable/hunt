@@ -292,7 +292,15 @@ unless the client advertises `elicitation.form`, which Hunt does not. A last par
 remains the fallback
 (`endsWithQuestion`). The marker is hidden in the chat like the guardrail marker and dropped from the transcript the
 guardrail agent gets. The chat pane shows the state as well: a "Question" chip in its header and a note under the
-messages (`ChatPanel.tsx`). At its start Hunt loads the chat of every session (`loadAllChats` in `src/sessions/session.store-slice.ts`),
+messages (`ChatPanel.tsx`). A reply that asks several questions carries answer fields (`src/chat/question/`): one
+under each item of the numbered list it ends with, which the question prompt asks the agent to write several open
+points as (`findQuestionItems` in `question-items.utils.ts`: the last top-level numbered list of at least two items,
+followed by at most the closing question); a single question has none. "Send answers" in the note, or ⌘Enter in a
+field, sends what the user wrote as one prompt, each answer led by its item's number (`composeAnswers`); the prompt
+box answers as before.
+The button beside a field opens a sub chat about that question (`useQuestionChat`), whose agent gets the question and
+the conversation as its task; what the field holds goes there as the first message. The answers being written live in
+`question-answers.store.ts` until they are sent. At its start Hunt loads the chat of every session (`loadAllChats` in `src/sessions/session.store-slice.ts`),
 so every mark shows its state before the session is opened: it starts the agent of every local session, sub sessions
 included, and rebuilds the chat of an agent that already runs. A remote session is connected only when it is opened,
 since a connect would wake its VM and keep it awake; until then its mark shows what the relay on its VM reports through

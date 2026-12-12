@@ -28,6 +28,11 @@ import { GUARDRAIL_CHAT_PATH } from "../guardrails/guardrail-tasks.utils";
 import { buildGuardrailRequest, buildTranscript, findGuardrailSuggestion, guardrailChatTask, transcriptTail, type GuardrailSuggestion } from "./guardrail/guardrail-suggestion.utils";
 import { SubChatPopover } from "./sub-chat/SubChatPopover";
 import { useSubChatPopover } from "./sub-chat/sub-chat-popover.hook";
+import { QuestionBar } from "./question/QuestionBar";
+import { answersTo, useQuestionAnswersStore } from "./question/question-answers.store";
+import { useQuestionChat } from "./question/question-chat.hook";
+import type { QuestionForm } from "./question/question-form.context";
+import { composeAnswers, findQuestionItems, shownReply } from "./question/question-items.utils";
 import { SaveGuardrailButton } from "./guardrail/SaveGuardrailButton";
 import { ContextMeter } from "./ContextMeter";
 import { AgentStrip } from "./subagents/AgentStrip";
@@ -45,7 +50,6 @@ import { OpenInWebstormButton } from "./OpenInWebstormButton";
 import { commands } from "../ipc/commands";
 import { RemoteToggle } from "../sessions/remote/RemoteToggle";
 import { remoteDeleteQuestion } from "../sessions/remote/remote-origin.utils";
-import { QuestionIcon } from "../sessions/SessionMark";
 import { confirmDestructive } from "../ui/confirm.utils";
 import { continueLocallyQuestion, moveStatus, remoteOf } from "../sessions/remote/remote-session.utils";
 import { RemoteStepProgress } from "../sessions/remote/RemoteProgress";
@@ -195,6 +199,34 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
 
   const followEnd = useFollowScroll(scrollRef, columnRef, `${sessionId}:${hasSession}:${shownSubagent?.sessionId ?? ""}`);
 
+  // While the main agent's last reply asks several questions and shows, they carry answer fields: "Send answers"
+  // sends what the user wrote there as one prompt, and the button of a field opens a sub chat about its question.
+  // A single question has none; the prompt box answers it.
+  const lastItem = chat?.items[chat.items.length - 1];
+  const askingReply = hasQuestion && !shownSubagent && lastItem?.kind === "agent" ? lastItem : null;
+  const questionItemId = useMemo(() => (askingReply && findQuestionItems(shownReply(askingReply.text)).length ? askingReply.id : null), [askingReply]);
+  const questionChat = useQuestionChat(sessionId);
+  const openQuestionChat = questionChat.open;
+  const questionForm = useMemo<QuestionForm | null>(() => {
+    if (!questionItemId) return null;
+    return {
+      sessionId,
+      itemId: questionItemId,
+      onAsk: (question, bounds) => openQuestionChat(questionItemId, question, bounds),
+      onSend: () => {
+        const reply = useHuntStore.getState().chats[sessionId]?.items.find((item) => item.id === questionItemId);
+        if (reply?.kind !== "agent") return;
+        const answers = useQuestionAnswersStore.getState();
+        const text = composeAnswers(findQuestionItems(shownReply(reply.text)), answersTo(answers.drafts, sessionId, questionItemId));
+        if (!text) return;
+        answers.clear(sessionId);
+        selectAgent(sessionId, null);
+        followEnd();
+        void sendPrompt(sessionId, text);
+      },
+    };
+  }, [sessionId, questionItemId, openQuestionChat, selectAgent, followEnd, sendPrompt]);
+
   /** Shows the file of `target` in this session's "Editor" tab, with its lines selected. */
   const openInEditor = useCallback(
     (target: FileTarget) => {
@@ -314,6 +346,7 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
               subagents={subagents}
               askingSessionId={chat?.permission?.sessionId ?? null}
               onOpenSubagent={(agentId) => selectAgent(sessionId, agentId)}
+              questionForm={questionForm}
             />
           </FileModelContext>
           {chat?.isLoading ? (
@@ -326,12 +359,7 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
               onAnswer={(optionId) => void answerPermission(sessionId, permission.requestId, optionId)}
             />
           ) : null}
-          {hasQuestion ? (
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-amber-200 break-words">
-              <QuestionIcon size={16} />
-              The agent waits for your answer.
-            </div>
-          ) : null}
+          {hasQuestion ? <QuestionBar form={questionForm} /> : null}
           {chat?.error ? <div className="mt-4 rounded-lg border border-red-400/40 bg-red-400/10 px-3 py-2 text-red-300 break-words">{chat.error}</div> : null}
           {session.remote && chat?.fileSync.error ? (
             <div className="mt-4 rounded-lg border border-red-400/40 bg-red-400/10 px-3 py-2 text-red-300 break-words">
@@ -474,6 +502,20 @@ export function ChatPanel({ sessionId }: { sessionId: string }) {
           onDecline={guardrailOffer ? (reason) => declineGuardrail(sessionId, guardrailOffer, reason) : undefined}
           onAccept={guardrailOffer ? () => acceptGuardrail(sessionId, guardrailOffer) : undefined}
           onClose={guardrailChat.close}
+        />
+      ) : null}
+      {questionChat.shown ? (
+        <SubChatPopover
+          key={`question:${questionChat.shown.key}`}
+          parentSessionId={sessionId}
+          request={questionChat.shown.request}
+          subSessionId={questionChat.shown.subSessionId}
+          title={questionChat.shown.title}
+          placeholder="Ask about the question"
+          context={{ label: "The agent's question", text: questionChat.shown.question }}
+          initialText={questionChat.shown.initialText}
+          sendsInitialText
+          onClose={questionChat.close}
         />
       ) : null}
     </div>

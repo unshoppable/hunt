@@ -30,6 +30,8 @@ export type SubChatPopoverProps = {
   suggestedGuardrail?: { kind: GuardrailKind; reason: string };
   /** Text the first question's textarea starts with; the caret is placed after it. */
   initialText?: string;
+  /** Sends `initialText` as the first question of a new sub chat once the popover opens, instead of leaving it to the user. */
+  sendsInitialText?: boolean;
   /** Called after the user moved or resized the popover, with how far its anchored corner now sits from the anchor. */
   onPlaced?: (offset: { x: number; y: number }) => void;
   /**
@@ -43,7 +45,7 @@ export type SubChatPopoverProps = {
 };
 
 /** What the sub chat window shows (see detached-popup.hook.ts); `canDecline` stands for the host's `onDecline`. */
-export type SubChatContent = Pick<SubChatPopoverProps, "parentSessionId" | "request" | "subSessionId" | "title" | "placeholder" | "context" | "suggestedGuardrail" | "initialText"> & {
+export type SubChatContent = Pick<SubChatPopoverProps, "parentSessionId" | "request" | "subSessionId" | "title" | "placeholder" | "context" | "suggestedGuardrail" | "initialText" | "sendsInitialText"> & {
   parentAgent: ParentAgent | null;
   canDecline: boolean;
   unreadAfterMessageId: string | null;
@@ -88,6 +90,7 @@ function DetachedSubChat({
   context,
   suggestedGuardrail,
   initialText,
+  sendsInitialText,
   unreadAfterMessageId = null,
   onDecline,
   onCreated,
@@ -106,6 +109,7 @@ function DetachedSubChat({
     context,
     suggestedGuardrail,
     initialText,
+    sendsInitialText,
     parentAgent,
     canDecline: !!onDecline,
     unreadAfterMessageId,
@@ -144,6 +148,7 @@ export function SubChatWindowContent({ content, onAction, onClose }: { content: 
       context={content.context}
       suggestedGuardrail={content.suggestedGuardrail}
       initialText={content.initialText}
+      sendsInitialText={content.sendsInitialText}
       parentAgent={content.parentAgent}
       unreadAfterMessageId={content.unreadAfterMessageId}
       isDetached

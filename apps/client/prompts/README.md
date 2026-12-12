@@ -61,12 +61,13 @@ Tasks of the sub chats of the editor's project tree.
 
 ## `chat/`
 
-Messages Hunt puts into the chat on its own.
+Messages Hunt puts into the chat on its own, and the task of the sub chat about a question of the agent.
 
 | File | When | Where it lands |
 | --- | --- | --- |
 | `handoff-start.user-prompt.md` | right after a handoff, when `hunt.json` declares services and none runs or starts and no user prompt ran or queued meanwhile (`startServicesAfterHandoff` in `src/sessions/remote/remote-session.store-slice.ts`) | chat message, which the chat shows as a one-line notice instead of a bubble (`src/chat/hunt-prompt-notice.utils.ts`); the agent starts the services the task needs, as `hunt.agent.md` describes, and nothing else |
 | `browser-annotations.user-prompt.md` | the next prompt sent from a session's composer while it shows annotations of the review widget, which a remote session's status channel (`src-tauri/src/session/relay_watch.rs`) or a local session's Chrome (`src-tauri/src/agent/browser.rs`) delivered (`review:annotation`); a slash command leaves them for the prompt after it (`promptWithAnnotations` in `src/chat/prompt/annotation-prompt.utils.ts`, called by `src/chat/prompt/PromptInput.tsx`) | start of the chat message, before the user's text, which may be empty; `{{annotations}}` is one Markdown block per annotation with its comment, page, selector, source location, component, the `[Image #n]` of its screenshot, text, box, styles and HTML. The chat shows the message as the user's text and one chip per annotation (`parseAnnotatedPrompt`), which relies on the template's text before `{{annotations}}` |
+| `question-chat.system-prompt.md` | a click on the sub chat button of an answer field under a question of the agent (`useQuestionChat` in `src/chat/question/question-chat.hook.ts`) | the task of that sub chat, in its system prompt addition (`SelectionContext::to_system_prompt` in `src-tauri/src/session/store.rs`); tells the agent to help the user decide on `{{question}}`, the question's text, with `{{transcript}}`, the conversation of the session, as context, and to change no files unless asked |
 
 ## `diagram/`
 

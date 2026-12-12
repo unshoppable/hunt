@@ -79,6 +79,7 @@ export function SubChatView({
   context,
   suggestedGuardrail,
   initialText = "",
+  sendsInitialText = false,
   isDetached,
   parentAgent,
   unreadAfterMessageId = null,
@@ -282,6 +283,15 @@ export function SubChatView({
       setIsCreating(false);
     }
   }
+
+  // A new sub chat that sends its initial text does so once, also when React mounts the popover twice (StrictMode).
+  const hasSentInitialText = useRef(false);
+  useEffect(() => {
+    if (!sendsInitialText || initialSubSessionId || hasSentInitialText.current) return;
+    hasSentInitialText.current = true;
+    void submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Escape closes the popover like every floating surface; a running turn goes on and the glyph reopens the chat.
   const onEscapeRef = useRef(onClose);

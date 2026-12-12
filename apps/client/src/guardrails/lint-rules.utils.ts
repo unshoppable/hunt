@@ -1,6 +1,6 @@
 import { fillPrompt } from "../../../../libs/domain/src/shared/prompts.utils.ts";
 import lintRulePrompt from "../../prompts/guardrails/lint-rule.system-prompt.md?raw";
-import type { SelectionChat } from "../ide/selection/selection-chats.utils";
+import { taskChatFor, type SelectionChat } from "../ide/selection/selection-chats.utils";
 import type { SessionView } from "../sessions/session.types";
 import type { LintRuleOrigin, LintRules, LintSeverity } from "./lint-rules.types";
 import type { KindHelp } from "./guardrail.types";
@@ -102,8 +102,5 @@ export function lintTask(entry: LintRuleEntry): string {
  * changed set of uses gives a new task and thereby a new chat.
  */
 export function lintRuleChat(sessions: SessionView[], sessionId: string, task: string): SelectionChat | null {
-  const worktreePath = sessions.find((session) => session.id === sessionId)?.worktreePath;
-  if (!worktreePath) return null;
-  const session = sessions.find((candidate) => candidate.worktreePath === worktreePath && candidate.selection?.task === task);
-  return session?.selection ? { sessionId: session.id, selection: session.selection } : null;
+  return taskChatFor(sessions, sessionId, task);
 }

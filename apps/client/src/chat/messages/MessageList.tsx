@@ -1,6 +1,5 @@
-import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from "react";
-import { stripGuardrailMarker } from "../guardrail/guardrail-suggestion.utils";
-import { findChangeReferences, parseFileLocation, stripChangeMarker, type FileTarget } from "../change-references.utils";
+import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { findChangeReferences, parseFileLocation, type FileTarget } from "../change-references.utils";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodeBlock } from "../../editor/CodeBlock";
@@ -15,6 +14,9 @@ import { splitFencedCode } from "../code-paste.utils";
 import { huntPromptNotice } from "../hunt-prompt-notice.utils";
 import { parseAnnotatedPrompt } from "../prompt/annotation-prompt.utils";
 import { SentAnnotationCard } from "../prompt/SentAnnotationCard";
+import { QuestionAnswerField } from "../question/QuestionAnswerField";
+import { QuestionItemsContext, type QuestionForm } from "../question/question-form.context";
+import { findQuestionItems, shownReply } from "../question/question-items.utils";
 import { formatMessageTime } from "./message-time.utils";
 import { locateExcerpt } from "./code-excerpt.utils";
 import { diffFenceOldText, diffFencePatch } from "./diff-fence.utils";
@@ -59,6 +61,7 @@ export function MessageList({
   subagents = {},
   askingSessionId = null,
   onOpenSubagent,
+  questionForm = null,
 }: {
   items: ChatItem[];
   plan: PlanEntry[];
@@ -80,6 +83,8 @@ export function MessageList({
   askingSessionId?: string | null;
   /** Shows the chat of the subagent `sessionId`; without it the cards are not shown. */
   onOpenSubagent?: (sessionId: string) => void;
+  /** The answer fields of the reply that asks the user several questions; that reply shows one under each question. */
+  questionForm?: QuestionForm | null;
 }) {
   const blocks = groupItems(items);
   const unreadIndex = unreadAfterMessageId ? blocks.findIndex((block) => block.kind === "message" && block.item.kind === "user" && block.item.messageId === unreadAfterMessageId) + 1 : 0;
@@ -127,7 +132,16 @@ export function MessageList({
       );
     }
     return item.kind === "agent" ? (
-      <AgentMessage text={item.text} images={item.images} at={item.at} basePath={basePath} fileIndex={fileIndex} onOpenFile={onOpenFile} readFile={readFile} />
+      <AgentMessage
+        text={item.text}
+        images={item.images}
+        at={item.at}
+        basePath={basePath}
+        fileIndex={fileIndex}
+        onOpenFile={onOpenFile}
+        readFile={readFile}
+        questionForm={questionForm?.itemId === item.id ? questionForm : null}
+      />
     ) : null;
   }
 
@@ -183,7 +197,8 @@ function MessageTime({ at, className = "" }: { at: string; className?: string })
 
 /**
  * Markdown-rendered agent turn with its images and the places it changed below, the time it was written and a copy button
- * that appears on hover.
+ * that appears on hover. With `questionForm`, the reply asks the user several questions: each point of the numbered
+ * list it ends with carries an answer field (see `MarkdownListItem`).
  */
 const AgentMessage = memo(function AgentMessage({
   text: reply,
@@ -193,6 +208,7 @@ const AgentMessage = memo(function AgentMessage({
   fileIndex,
   onOpenFile,
   readFile,
+  questionForm,
 }: {
   text: string;
   images: string[];
@@ -201,9 +217,14 @@ const AgentMessage = memo(function AgentMessage({
   fileIndex: FileIndex | null;
   onOpenFile?: (target: FileTarget) => void;
   readFile?: (path: string) => Promise<string>;
+  questionForm: QuestionForm | null;
 }) {
-  const text = stripGuardrailMarker(stripChangeMarker(reply));
+  const text = shownReply(reply);
   const changes = findChangeReferences(reply, basePath);
+  const questions = useMemo(
+    () => (questionForm ? { form: questionForm, itemsByLine: new Map(findQuestionItems(text).map((item) => [item.line, item])) } : null),
+    [questionForm, text],
+  );
   const [isCopied, setIsCopied] = useState(false);
 
   function copy() {
@@ -215,7 +236,9 @@ const AgentMessage = memo(function AgentMessage({
 
   return (
     <div className="group flex flex-col gap-1">
-      {text ? <MarkdownText text={text} basePath={basePath} fileIndex={fileIndex} onOpenFile={onOpenFile} readFile={readFile} /> : null}
+      <QuestionItemsContext value={questions}>
+        {text ? <MarkdownText text={text} basePath={basePath} fileIndex={fileIndex} onOpenFile={onOpenFile} readFile={readFile} /> : null}
+      </QuestionItemsContext>
       <ChatImages urls={images} className={text ? "mt-1" : ""} />
       {changes.length ? <FileReferenceList locations={changes} onOpen={onOpenFile} readFile={readFile} className="mt-1" /> : null}
       {text || at ? (
@@ -289,6 +312,7 @@ export function MarkdownText({
         }
         return <LinkLabelContext value={true}>{link}</LinkLabelContext>;
       },
+      li: MarkdownListItem,
     }),
     [basePath, fileIndex, onOpenFile, readFile],
   );
@@ -310,6 +334,27 @@ const NAVIGABLE_HREF = /^(?:https?:|mailto:|#)/i;
 /** Keeps link targets as written, since the default transform drops `file.ts:12` as an unknown URL scheme; the `a` component filters them. */
 function keepLinkTarget(url: string, key: string): string {
   return key === "href" ? url : defaultUrlTransform(url);
+}
+
+/**
+ * A list item; a top-level one that is a question of the reply (see `QuestionItemsContext`) carries the field for its
+ * answer. Unlike the components `MarkdownText` builds, this one stays the same across renders, so that the field keeps
+ * its focus when the reply renders anew.
+ */
+function MarkdownListItem({ node, children, ...props }: ComponentProps<"li"> & ExtraProps) {
+  const questions = useContext(QuestionItemsContext);
+  const start = node?.position?.start;
+  const item = questions && start?.column === 1 ? questions.itemsByLine.get(start.line) : undefined;
+  return (
+    <li {...props}>
+      {children}
+      {questions && item ? (
+        <div className="mt-2 mb-6">
+          <QuestionAnswerField form={questions.form} question={{ key: item.line, number: item.number, text: item.text }} />
+        </div>
+      ) : null}
+    </li>
+  );
 }
 
 /** True inside a link's label, whose inline code must not become a link of its own. */

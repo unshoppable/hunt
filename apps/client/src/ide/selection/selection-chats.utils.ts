@@ -24,3 +24,14 @@ export function selectionChatsFor(sessions: SessionView[], sessionId: string, pa
   }
   return chats;
 }
+
+/**
+ * The sub chat of `sessionId`'s worktree whose task is `task`, the first in the order of `sessions`; null when none was
+ * opened for that task. A task says in full what its chat is for, so the same task means the same chat.
+ */
+export function taskChatFor(sessions: SessionView[], sessionId: string, task: string): SelectionChat | null {
+  const worktreePath = sessions.find((session) => session.id === sessionId)?.worktreePath;
+  if (!worktreePath) return null;
+  const session = sessions.find((candidate) => candidate.worktreePath === worktreePath && candidate.selection?.task === task);
+  return session?.selection ? { sessionId: session.id, selection: session.selection } : null;
+}

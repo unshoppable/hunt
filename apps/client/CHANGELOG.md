@@ -1,3 +1,13 @@
+## 0.182.0 (2026-12-12)
+
+### 🚀 Features
+
+- **client:** follow the agent's changes in a Live Edits tab ([46825b4b](https://github.com/unshoppable/hunt/commit/46825b4b))
+
+### 🩹 Fixes
+
+- **client:** keep the answer field under a question from growing with every keystroke ([5af8995b](https://github.com/unshoppable/hunt/commit/5af8995b))
+
 ## 0.181.0 (2026-12-12)
 
 ### 🚀 Features

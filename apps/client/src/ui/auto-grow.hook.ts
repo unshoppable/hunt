@@ -6,6 +6,8 @@ import { rowsHeight } from "./auto-grow.utils";
  * Sizes a textarea to its content up to `maxRows` lines, wrapped lines included, and lets it scroll beyond that.
  * `rows` on the element stays the minimum. `text` is the current value, so the height follows every change.
  * `minHeight` in px raises the minimum, and the maximum with it, e.g. to the height the user dragged the textarea to.
+ * The parent must not stretch the textarea to its own height (a row flex container needs `items-start`): stretched, it
+ * measures the height the parent is held at instead of its text, so it never shrinks and grows with every rounding.
  */
 export function useAutoGrow(textarea: RefObject<HTMLTextAreaElement | null>, text: string, maxRows: number, minHeight = 0): void {
   useLayoutEffect(() => {

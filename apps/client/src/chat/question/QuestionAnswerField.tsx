@@ -34,7 +34,7 @@ export function QuestionAnswerField({ form, question }: { form: QuestionForm; qu
 
   return (
     <div className="question-answer flex items-start gap-1.5">
-      <label className="flex min-w-0 flex-1 cursor-text rounded-lg border border-neutral-600 bg-(--surface-input) px-3 py-1.5 shadow-md shadow-black/20 focus-within:border-neutral-400">
+      <label className="flex min-w-0 flex-1 cursor-text items-start rounded-lg border border-neutral-600 bg-(--surface-input) px-3 py-1.5 shadow-md shadow-black/20 focus-within:border-neutral-400">
         <textarea
           ref={textareaRef}
           value={text}

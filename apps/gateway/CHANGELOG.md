@@ -1,3 +1,7 @@
+## 0.50.2 (2026-12-12)
+
+This was a version bump only for gateway to align it with other projects, there were no code changes.
+
 ## 0.50.1 (2026-11-13)
 
 This was a version bump only for gateway to align it with other projects, there were no code changes.

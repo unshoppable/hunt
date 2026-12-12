@@ -1,3 +1,10 @@
+## 0.181.0 (2026-12-12)
+
+### 🚀 Features
+
+- **client:** mark up and send a screenshot of a page area from the review widget ([90e2e1a5](https://github.com/unshoppable/hunt/commit/90e2e1a5))
+- **client:** answer several questions of the agent in fields under them ([53675a79](https://github.com/unshoppable/hunt/commit/53675a79))
+
 ## 0.180.2 (2026-12-07)
 
 ### 🩹 Fixes

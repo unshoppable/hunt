@@ -1,3 +1,9 @@
+## 0.38.1 (2026-12-12)
+
+### 🚀 Features
+
+- **client:** mark up and send a screenshot of a page area from the review widget ([90e2e1a5](https://github.com/unshoppable/hunt/commit/90e2e1a5))
+
 ## 0.38.0 (2026-12-06)
 
 ### 🚀 Features

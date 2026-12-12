@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrowserAnnotation } from "../../../../libs/domain/src/review/browser-annotation.utils.ts";
 import {
+  CAPTURE_TIMEOUT_MS,
+  CAPTURED_CALLBACK,
   deliverAnnotation,
+  deliverRegion,
   hasBinding,
   mountTiming,
   parseReviewSessions,
@@ -106,6 +109,58 @@ describe("requestSessions", () => {
     expect(hasBinding(globals)).toBe(false);
     expect(SESSIONS_CALLBACK in globals).toBe(false);
     expect(parseReviewSessions({ sessions: "none", own: "main" })).toBeUndefined();
+  });
+});
+
+describe("deliverRegion", () => {
+  const REGION: BrowserAnnotation = { ...ANNOTATION, kind: "region", text: "", outerHtml: "", styles: {}, comment: "" };
+  const DELIVERY = { isNew: false, sends: true };
+
+  /** The globals of a page with the binding, and what it was called with. */
+  function attachedPage(): { globals: Record<string, unknown>; payloads: string[] } {
+    const payloads: string[] = [];
+    return { globals: { [REVIEW_BINDING]: (payload: string) => payloads.push(payload) }, payloads };
+  }
+
+  it("calls the CDP binding with the region and its delivery and resolves once Hunt says it captured it", async () => {
+    const { globals, payloads } = attachedPage();
+    let isSettled = false;
+
+    const delivered = deliverRegion(REGION, DELIVERY, globals).then(() => {
+      isSettled = true;
+    });
+    await Promise.resolve();
+    expect(payloads.map((payload) => JSON.parse(payload))).toEqual([{ ...REGION, delivery: DELIVERY }]);
+    expect(isSettled).toBe(false);
+    (globals[CAPTURED_CALLBACK] as (isCaptured: unknown) => void)(true);
+    await delivered;
+
+    expect(CAPTURED_CALLBACK in globals).toBe(false);
+  });
+
+  it("rejects when Hunt could not capture the region", async () => {
+    const { globals } = attachedPage();
+
+    const delivered = deliverRegion(REGION, DELIVERY, globals);
+    (globals[CAPTURED_CALLBACK] as (isCaptured: unknown) => void)(false);
+
+    await expect(delivered).rejects.toThrow("Hunt could not capture the area");
+    expect(CAPTURED_CALLBACK in globals).toBe(false);
+  });
+
+  it("rejects when Hunt does not answer in time, and without the binding", async () => {
+    vi.useFakeTimers();
+    try {
+      const { globals } = attachedPage();
+      const delivered = deliverRegion(REGION, DELIVERY, globals);
+      const rejection = expect(delivered).rejects.toThrow("Hunt did not answer");
+      await vi.advanceTimersByTimeAsync(CAPTURE_TIMEOUT_MS);
+      await rejection;
+      expect(CAPTURED_CALLBACK in globals).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(deliverRegion(REGION, DELIVERY, {})).rejects.toThrow("Hunt is not attached to this page");
   });
 });
 

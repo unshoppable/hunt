@@ -7,9 +7,11 @@
 //! its first browser tool (the wrapper asks through the control socket, `crate::platform::control`) or the user clicks
 //! "Browser", which also opens a tab for each running app of the session that shows a page (`crate::agent::app_pages`).
 //! Hunt attaches over CDP to the pages that show the session's apps, and to nothing else in the Chrome, adds the binding
-//! `__huntReview` and the widget, captures a PNG of the element each annotation the widget reports picked, and hands
-//! both to the caller's sink, with the session the widget's dropdown names and whether it is sent at once (`Delivery`);
-//! the sessions the dropdown lists come from the caller (`ReviewHooks`). Knows nothing about Tauri;
+//! `__huntReview` and the widget, captures a PNG of the element each annotation the widget reports picked, or of the
+//! region of the viewport it marks, and hands both to the caller's sink, with the session the widget's dropdown names
+//! and whether it is sent at once (`Delivery`); the sessions the dropdown lists come from the caller (`ReviewHooks`).
+//! The page of a region learns through `__huntReviewCaptured` whether its PNG was captured; without the PNG a region
+//! is dropped, while an element is reported without a screenshot. Knows nothing about Tauri;
 //! `session/commands/browser.rs` owns the command and the sink.
 
 use std::collections::HashMap;
@@ -31,7 +33,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
-use crate::remote::status_channel::{Annotation, AnnotationRect};
+use crate::remote::status_channel::{Annotation, AnnotationKind, AnnotationRect};
 
 /// The Chrome Hunt starts; its absence is an error of `open`.
 const CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -54,7 +56,8 @@ const START_POLL: Duration = Duration::from_millis(100);
 /// The bytes of an answer of the DevTools endpoint that are read.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
-/// How long an annotation waits for the screenshot of its element before it is reported without one.
+/// How long an annotation waits for the screenshot of its element before it is reported without one, or for the one of
+/// its region before it is dropped.
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The CSS pixels around the picked element that its screenshot shows on each side.
@@ -67,8 +70,12 @@ const SESSIONS_REQUEST: &str = "sessions";
 /// The global of the page the sessions are answered through (`SESSIONS_CALLBACK` there).
 const SESSIONS_CALLBACK: &str = "__huntReviewSessions";
 
+/// The global of the page that is told whether the region of an annotation was captured (`CAPTURED_CALLBACK` in
+/// `apps/session/src/review/annotation-delivery.utils.ts`).
+const CAPTURED_CALLBACK: &str = "__huntReviewCaptured";
+
 /// What is called with every annotation the review widget of a session's Chrome reports, together with the PNG of the
-/// picked element, `None` when it could not be captured, and where the widget wants it.
+/// picked element or the marked region, `None` when an element could not be captured, and where the widget wants it.
 pub type AnnotationSink = Arc<dyn Fn(Annotation, Option<Vec<u8>>, Delivery) + Send + Sync>;
 
 /// What the review widget of a session's Chrome reaches Hunt through.
@@ -626,8 +633,9 @@ struct Watch {
 }
 
 /// Runs the CDP connection of a Chrome: attaches to its pages, hands the annotations of their widget with the screenshots
-/// of their elements to `hooks`, answers the widget's questions for the sessions from it and carries out `controls`. An annotation whose screenshot does not arrive within
-/// `SCREENSHOT_TIMEOUT`, or is still on its way when the connection drops, goes without one. Once the connection drops
+/// of their elements or regions to `hooks`, answers the widget's questions for the sessions from it and carries out
+/// `controls`. An annotation whose screenshot does not arrive within `SCREENSHOT_TIMEOUT`, or is still on its way when
+/// the connection drops, goes without one, and is dropped when it marks a region. Once the connection drops
 /// (the Chrome closed or quit), the Chrome ends like a close, unless a close or a newer Chrome took its slot meanwhile.
 async fn run_cdp<Stream>(
     stream: tokio_tungstenite::WebSocketStream<Stream>,
@@ -639,7 +647,10 @@ async fn run_cdp<Stream>(
     Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let (mut sink, mut source) = stream.split();
-    let report = |reported: Reported| (hooks.on_annotation)(reported.annotation, reported.screenshot, reported.delivery);
+    let report = |annotation: Result<Reported, String>| match annotation {
+        Ok(reported) => (hooks.on_annotation)(reported.annotation, reported.screenshot, reported.delivery),
+        Err(error) => eprintln!("dropping an annotation of the browser: {error}"),
+    };
     let mut cdp = Cdp::showing(&urls);
     let mut outgoing = cdp.start();
     'connection: loop {
@@ -658,12 +669,7 @@ async fn run_cdp<Stream>(
                         let sessions = (hooks.sessions)();
                         outgoing.extend(handled.session_requests.iter().map(|session_id| cdp.answer_sessions(session_id, &sessions)));
                     }
-                    for annotation in handled.annotations {
-                        match annotation {
-                            Ok(reported) => report(reported),
-                            Err(error) => eprintln!("dropping an annotation of the browser: {error}"),
-                        }
-                    }
+                    handled.annotations.into_iter().for_each(report);
                 }
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => break,
@@ -717,13 +723,23 @@ enum Attachment {
     Attached(String),
 }
 
-/// An annotation the review widget reported, with the PNG of the picked element, `None` when it could not be captured,
-/// and where the widget wants it.
+/// An annotation the review widget reported, with the PNG of the picked element or the marked region, `None` when an
+/// element could not be captured, and where the widget wants it.
 #[derive(Debug)]
 struct Reported {
     annotation: Annotation,
     screenshot: Option<Vec<u8>>,
     delivery: Delivery,
+}
+
+impl Reported {
+    /// `annotation` without a screenshot; an error for a region, which says nothing without its PNG and is dropped.
+    fn without_screenshot(annotation: Annotation, delivery: Delivery) -> Result<Reported, String> {
+        match annotation.kind {
+            AnnotationKind::Element => Ok(Reported { annotation, screenshot: None, delivery }),
+            AnnotationKind::Region => Err("failed to capture the region it marks".into()),
+        }
+    }
 }
 
 /// An annotation whose screenshot is on its way: the CDP session of the page it came from, the step of the capture whose
@@ -737,18 +753,22 @@ struct Pending {
     deadline: Instant,
 }
 
-/// The steps of capturing the screenshot of an annotation's element.
+/// The steps of capturing the screenshot of an annotation's element or region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Capture {
     /// `Page.getLayoutMetrics`, for where the viewport is in the page.
     Metrics,
-    /// `Page.captureScreenshot` of the element.
+    /// `Page.captureScreenshot` of the element or the region.
     Screenshot,
 }
 
 impl Pending {
-    fn without_screenshot(self) -> Reported {
-        Reported { annotation: self.annotation, screenshot: None, delivery: self.delivery }
+    fn is_region(&self) -> bool {
+        self.annotation.kind == AnnotationKind::Region
+    }
+
+    fn without_screenshot(self) -> Result<Reported, String> {
+        Reported::without_screenshot(self.annotation, self.delivery)
     }
 }
 
@@ -774,13 +794,20 @@ impl Cdp {
         command.to_string()
     }
 
-    /// A command to `method` with `params` to the page of `pending`, whose answer takes `pending` further.
     /// The command that answers the widget on the page of `session_id` with `sessions`, through its callback.
     fn answer_sessions(&mut self, session_id: &str, sessions: &ReviewSessions) -> String {
         let expression = format!("globalThis.{SESSIONS_CALLBACK}?.({})", json!(sessions));
         self.command("Runtime.evaluate", json!({ "expression": expression }), Some(session_id))
     }
 
+    /// The command that tells the widget on the page of `session_id` whether the region it reported was captured,
+    /// through its callback.
+    fn answer_captured(&mut self, session_id: &str, is_captured: bool) -> String {
+        let expression = format!("globalThis.{CAPTURED_CALLBACK}?.({is_captured})");
+        self.command("Runtime.evaluate", json!({ "expression": expression }), Some(session_id))
+    }
+
+    /// A command to `method` with `params` to the page of `pending`, whose answer takes `pending` further.
     fn await_reply(&mut self, method: &str, params: Value, pending: Pending) -> String {
         let command = self.command(method, params, Some(&pending.session_id));
         self.pending.insert(self.next_id, pending);
@@ -792,49 +819,65 @@ impl Cdp {
         self.pending.values().map(|pending| pending.deadline).min()
     }
 
-    /// The annotations whose screenshot did not arrive by `now`, without one.
-    fn expire(&mut self, now: Instant) -> Vec<Reported> {
+    /// The annotations whose screenshot did not arrive by `now`, without one, or why one is dropped.
+    fn expire(&mut self, now: Instant) -> Vec<Result<Reported, String>> {
         self.release(|pending| pending.deadline <= now)
     }
 
-    /// The annotations `is_released` picks, without their screenshot, in the order they were reported.
-    fn release(&mut self, is_released: impl Fn(&Pending) -> bool) -> Vec<Reported> {
+    /// The annotations `is_released` picks, without their screenshot, in the order they were reported; a region among
+    /// them is dropped, with the reason in its place.
+    fn release(&mut self, is_released: impl Fn(&Pending) -> bool) -> Vec<Result<Reported, String>> {
         let mut ids: Vec<u64> = self.pending.iter().filter(|(_, pending)| is_released(pending)).map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids.into_iter().filter_map(|id| self.pending.remove(&id)).map(Pending::without_screenshot).collect()
     }
 
+    /// Ends the capture of `pending` without a screenshot: an element's annotation is reported without one, a region's
+    /// is dropped and its page told.
+    fn give_up(&mut self, pending: Pending, handled: &mut Handled) {
+        if pending.is_region() {
+            handled.outgoing.push(self.answer_captured(&pending.session_id, false));
+        }
+        handled.annotations.push(pending.without_screenshot());
+    }
+
     /// Takes the screenshot of `pending` a step further with `reply`, Chrome's answer to the command it waited for: the
-    /// layout metrics give the clip, the screenshot the PNG. An error, an answer it cannot read or an element outside the
-    /// viewport reports the annotation without a screenshot.
+    /// layout metrics give the clip, an element's with `SCREENSHOT_PADDING` and a region's without, the screenshot the
+    /// PNG, which the page of a region is told. An error, an answer it cannot read or a clip outside the viewport ends
+    /// the capture without a screenshot (`give_up`).
     fn advance(&mut self, pending: Pending, reply: &Value, handled: &mut Handled) {
         if let Some(error) = reply.get("error") {
             eprintln!("capturing the screenshot of an annotation failed: {error}");
-            handled.annotations.push(Ok(pending.without_screenshot()));
+            self.give_up(pending, handled);
             return;
         }
         let result = &reply["result"];
         match pending.step {
-            Capture::Metrics => match screenshot_clip(&pending.annotation.rect, &result["cssVisualViewport"]) {
-                Some(clip) => {
-                    let params = json!({ "format": "png", "clip": clip, "captureBeyondViewport": false });
-                    let next = Pending { step: Capture::Screenshot, ..pending };
-                    handled.outgoing.push(self.await_reply("Page.captureScreenshot", params, next));
-                }
-                None => handled.annotations.push(Ok(pending.without_screenshot())),
-            },
-            Capture::Screenshot => {
-                let data = result["data"].as_str().map(|data| base64::engine::general_purpose::STANDARD.decode(data));
-                let screenshot = match data {
-                    Some(Ok(bytes)) => Some(bytes),
-                    Some(Err(error)) => {
-                        eprintln!("failed to read the screenshot of an annotation: {error}");
-                        None
+            Capture::Metrics => {
+                let padding = if pending.is_region() { 0.0 } else { SCREENSHOT_PADDING };
+                match screenshot_clip(&pending.annotation.rect, &result["cssVisualViewport"], padding) {
+                    Some(clip) => {
+                        let params = json!({ "format": "png", "clip": clip, "captureBeyondViewport": false });
+                        let next = Pending { step: Capture::Screenshot, ..pending };
+                        handled.outgoing.push(self.await_reply("Page.captureScreenshot", params, next));
                     }
-                    None => None,
-                };
-                handled.annotations.push(Ok(Reported { annotation: pending.annotation, screenshot, delivery: pending.delivery }));
+                    None => self.give_up(pending, handled),
+                }
             }
+            Capture::Screenshot => match result["data"].as_str().map(|data| base64::engine::general_purpose::STANDARD.decode(data)) {
+                Some(Ok(bytes)) => {
+                    if pending.is_region() {
+                        handled.outgoing.push(self.answer_captured(&pending.session_id, true));
+                    }
+                    let reported = Reported { annotation: pending.annotation, screenshot: Some(bytes), delivery: pending.delivery };
+                    handled.annotations.push(Ok(reported));
+                }
+                Some(Err(error)) => {
+                    eprintln!("failed to read the screenshot of an annotation: {error}");
+                    self.give_up(pending, handled);
+                }
+                None => self.give_up(pending, handled),
+            },
         }
     }
 
@@ -912,7 +955,8 @@ impl Cdp {
     /// detaches once it shows something else; an attached page gets the binding and the widget, for the document it
     /// shows and the ones that follow (Chrome runs the scripts for new documents and installs the binding only while
     /// the page's Page and Runtime domains are enabled); a binding call of the widget asks for the sessions or is an
-    /// annotation, whose element is captured before it is reported, unless its page goes; a failed command is logged.
+    /// annotation, whose element or region is captured before it is reported, unless its page goes; a failed command
+    /// is logged.
     fn handle(&mut self, text: &str) -> Handled {
         let mut handled = Handled::default();
         let Ok(message) = serde_json::from_str::<Value>(text) else { return handled };
@@ -964,7 +1008,7 @@ impl Cdp {
                         // It may show an app again by now.
                         handled.outgoing = self.follow(&target_id);
                     }
-                    handled.annotations.extend(self.release(|pending| pending.session_id == session_id).into_iter().map(Ok));
+                    handled.annotations.extend(self.release(|pending| pending.session_id == session_id));
                 }
             }
             Some("Runtime.bindingCalled") if params["name"].as_str() == Some(BINDING) => {
@@ -979,7 +1023,7 @@ impl Cdp {
                         let pending = Pending { annotation, delivery, session_id: session_id.to_string(), step: Capture::Metrics, deadline };
                         handled.outgoing.push(self.await_reply("Page.getLayoutMetrics", json!({}), pending));
                     }
-                    (Ok((annotation, delivery)), None) => handled.annotations.push(Ok(Reported { annotation, screenshot: None, delivery })),
+                    (Ok((annotation, delivery)), None) => handled.annotations.push(Reported::without_screenshot(annotation, delivery)),
                     (Err(error), _) => handled.annotations.push(Err(error)),
                 }
             }
@@ -989,16 +1033,16 @@ impl Cdp {
     }
 }
 
-/// The clip of the screenshot of the element at `rect` (CSS pixels of the viewport) on a page whose visual viewport is
-/// `viewport` (`cssVisualViewport` of `Page.getLayoutMetrics`): the element in page coordinates with `SCREENSHOT_PADDING`
-/// on each side, cut to what the viewport shows; `None` when nothing of it shows or `viewport` cannot be read.
-fn screenshot_clip(rect: &AnnotationRect, viewport: &Value) -> Option<Value> {
+/// The clip of the screenshot of the element or region at `rect` (CSS pixels of the viewport) on a page whose visual
+/// viewport is `viewport` (`cssVisualViewport` of `Page.getLayoutMetrics`): `rect` in page coordinates with `padding`
+/// CSS pixels on each side, cut to what the viewport shows; `None` when nothing of it shows or `viewport` cannot be read.
+fn screenshot_clip(rect: &AnnotationRect, viewport: &Value, padding: f64) -> Option<Value> {
     let [page_x, page_y, width, height] = ["pageX", "pageY", "clientWidth", "clientHeight"].map(|field| viewport[field].as_f64());
     let (page_x, page_y, width, height) = (page_x?, page_y?, width?, height?);
-    let left = (page_x + rect.x - SCREENSHOT_PADDING).max(page_x);
-    let top = (page_y + rect.y - SCREENSHOT_PADDING).max(page_y);
-    let right = (page_x + rect.x + rect.width + SCREENSHOT_PADDING).min(page_x + width);
-    let bottom = (page_y + rect.y + rect.height + SCREENSHOT_PADDING).min(page_y + height);
+    let left = (page_x + rect.x - padding).max(page_x);
+    let top = (page_y + rect.y - padding).max(page_y);
+    let right = (page_x + rect.x + rect.width + padding).min(page_x + width);
+    let bottom = (page_y + rect.y + rect.height + padding).min(page_y + height);
     (right > left && bottom > top).then(|| json!({ "x": left, "y": top, "width": right - left, "height": bottom - top, "scale": 1 }))
 }
 
@@ -1019,7 +1063,7 @@ mod limits {
     pub const LINE_NUMBER: u32 = 10_000_000;
 }
 
-/// The annotation the widget sent as `payload` (a `BrowserAnnotation` as JSON), with the ID `id` and the time
+/// The annotation the widget sent as `payload` (a `BrowserAnnotation` as JSON, of an element or a region), with the ID `id` and the time
 /// `created_at` (Unix ms), checked like `parseBrowserAnnotation` in `libs/domain/src/review/browser-annotation.utils.ts`
 /// does, and where the widget wants it (its `delivery`; the default without one).
 fn parse_annotation(payload: &str, id: Uuid, created_at: i64) -> Result<(Annotation, Delivery), String> {
@@ -1036,15 +1080,17 @@ fn parse_annotation(payload: &str, id: Uuid, created_at: i64) -> Result<(Annotat
     Ok((annotation, delivery))
 }
 
-/// The first problem of `annotation` that `parseBrowserAnnotation` would report.
+/// The first problem of `annotation` that `parseBrowserAnnotation` would report. A region needs neither a selector nor
+/// a comment, but a rect with an area.
 fn check_annotation(annotation: &Annotation) -> Result<(), String> {
+    let is_element = annotation.kind == AnnotationKind::Element;
     let text_fields = [
         ("url", &annotation.url, limits::URL, true),
         ("title", &annotation.title, limits::TITLE, false),
-        ("selector", &annotation.selector, limits::SELECTOR, true),
+        ("selector", &annotation.selector, limits::SELECTOR, is_element),
         ("text", &annotation.text, limits::TEXT, false),
         ("outerHtml", &annotation.outer_html, limits::OUTER_HTML, false),
-        ("comment", &annotation.comment, limits::COMMENT, true),
+        ("comment", &annotation.comment, limits::COMMENT, is_element),
     ];
     for (field, value, limit, is_required) in text_fields {
         if utf16_length(value) > limit || (is_required && value.trim().is_empty()) {
@@ -1068,6 +1114,10 @@ fn check_annotation(annotation: &Annotation) -> Result<(), String> {
         if !is_name(&component.name) || !is_name(&component.tag) {
             return Err(format!("component must hold a name and a tag of at most {} characters", limits::COMPONENT_NAME));
         }
+    }
+    let has_area = annotation.rect.width > 0.0 && annotation.rect.height > 0.0;
+    if !is_element && !has_area {
+        return Err("rect must have an area".into());
     }
     Ok(())
 }
@@ -1095,6 +1145,13 @@ mod tests {
         r#""viewport":{"width":1280,"height":800},"styles":{"color":"rgb(0, 0, 0)","-webkit-appearance":"none"},"#,
         r#""source":{"file":"src/Cart.tsx","line":12,"column":5},"component":{"name":"CartComponent","tag":"app-cart"},"#,
         r#""comment":"Make it blue"}"#,
+    );
+
+    /// A region the widget reports: no element, no comment, sent at once.
+    const REGION_PAYLOAD: &str = concat!(
+        r#"{"kind":"region","url":"https://app.example/cart","title":"Cart","selector":"","text":"","outerHtml":"","#,
+        r#""rect":{"x":100,"y":80,"width":640,"height":320},"viewport":{"width":1440,"height":900},"styles":{},"comment":"","#,
+        r#""delivery":{"isNew":false,"sends":true}}"#,
     );
 
     #[test]
@@ -1423,12 +1480,29 @@ mod tests {
 
     /// The binding call of the widget with `PAYLOAD` on the page of `session_id`; without one, a call Chrome sends unflattened.
     fn binding_call(session_id: Option<&str>) -> String {
-        let params = json!({ "name": BINDING, "payload": PAYLOAD, "executionContextId": 3 });
+        binding_call_with(PAYLOAD, session_id)
+    }
+
+    /// The binding call of the widget with `REGION_PAYLOAD` on the page of `session_id`, or unflattened without one.
+    fn region_call(session_id: Option<&str>) -> String {
+        binding_call_with(REGION_PAYLOAD, session_id)
+    }
+
+    fn binding_call_with(payload: &str, session_id: Option<&str>) -> String {
+        let params = json!({ "name": BINDING, "payload": payload, "executionContextId": 3 });
         let mut called = json!({ "method": "Runtime.bindingCalled", "params": params });
         if let Some(session_id) = session_id {
             called["sessionId"] = json!(session_id);
         }
         called.to_string()
+    }
+
+    /// Whether `outgoing` is the single command that tells the page of `session_id` whether its region was captured.
+    fn tells_captured(outgoing: &[String], session_id: &str, is_captured: bool) -> bool {
+        let [told] = outgoing else { return false };
+        let told = parsed(told);
+        let expression = format!("globalThis.__huntReviewCaptured?.({is_captured})");
+        told["method"] == "Runtime.evaluate" && told["sessionId"] == session_id && told["params"] == json!({ "expression": expression })
     }
 
     /// The answer of Chrome to the single command `outgoing` holds, with `result`.
@@ -1464,10 +1538,11 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\nimage".to_vec();
         let data = base64::engine::general_purpose::STANDARD.encode(&png);
         let mut captured = cdp.handle(&reply(&measured.outgoing, json!({ "data": data })));
-        assert!(captured.outgoing.is_empty());
+        assert!(captured.outgoing.is_empty(), "the page of an element is told nothing");
         let reported = captured.annotations.pop().unwrap().unwrap();
         assert!(captured.annotations.is_empty());
         assert_eq!(reported.screenshot, Some(png));
+        assert_eq!(reported.annotation.kind, AnnotationKind::Element);
         assert_eq!(reported.annotation.comment, "Make it blue");
         assert!(Uuid::parse_str(&reported.annotation.id).is_ok());
         assert!(reported.annotation.created_at > 0);
@@ -1490,7 +1565,68 @@ mod tests {
         let called = cdp.handle(&binding_call(Some("S1")));
         let measured = cdp.handle(&reply(&called.outgoing, layout_metrics()));
         let unreadable = cdp.handle(&reply(&measured.outgoing, json!({ "data": "not base64!" })));
+        assert!(unreadable.outgoing.is_empty());
         assert_eq!(unreadable.annotations.into_iter().next().unwrap().unwrap().screenshot, None);
+        assert!(cdp.pending.is_empty());
+    }
+
+    #[test]
+    fn a_region_is_captured_without_padding_and_the_page_is_told() {
+        let mut cdp = Cdp::default();
+        let called = cdp.handle(&region_call(Some("S1")));
+        assert!(called.annotations.is_empty());
+        assert_eq!(parsed(&called.outgoing[0])["method"], "Page.getLayoutMetrics");
+
+        let measured = cdp.handle(&reply(&called.outgoing, layout_metrics()));
+        assert!(measured.annotations.is_empty());
+        let capture = parsed(&measured.outgoing[0]);
+        assert_eq!(capture["method"], "Page.captureScreenshot");
+        assert_eq!(capture["sessionId"], "S1");
+        let clip = json!({ "x": 100.0, "y": 1280.0, "width": 640.0, "height": 320.0, "scale": 1 });
+        assert_eq!(capture["params"], json!({ "format": "png", "clip": clip, "captureBeyondViewport": false }));
+
+        let png = b"\x89PNG\r\n\x1a\nregion".to_vec();
+        let data = base64::engine::general_purpose::STANDARD.encode(&png);
+        let mut captured = cdp.handle(&reply(&measured.outgoing, json!({ "data": data })));
+        assert!(tells_captured(&captured.outgoing, "S1", true), "{:?}", captured.outgoing);
+        let reported = captured.annotations.pop().unwrap().unwrap();
+        assert!(captured.annotations.is_empty());
+        assert_eq!(reported.screenshot, Some(png));
+        assert_eq!(reported.annotation.kind, AnnotationKind::Region);
+        assert_eq!(reported.annotation.comment, "");
+        assert_eq!(reported.delivery, Delivery { session_id: None, is_new: false, sends: true });
+        assert!(cdp.pending.is_empty());
+        assert!(cdp.handle(&reply(&captured.outgoing, json!({ "result": { "type": "undefined" } }))).annotations.is_empty());
+    }
+
+    #[test]
+    fn a_region_whose_capture_fails_is_dropped_and_the_page_is_told() {
+        let mut cdp = Cdp::default();
+        let dropped = |failed: Handled, step: &str| {
+            assert!(tells_captured(&failed.outgoing, "S1", false), "{step}: {:?}", failed.outgoing);
+            assert_eq!(failed.annotations.len(), 1, "{step}");
+            assert!(failed.annotations[0].as_ref().is_err_and(|error| error.contains("region")), "{step}: {:?}", failed.annotations);
+        };
+        let called = cdp.handle(&region_call(Some("S1")));
+        let id = parsed(&called.outgoing[0])["id"].clone();
+        let error = json!({ "id": id, "sessionId": "S1", "error": { "code": -32000, "message": "No target" } });
+        dropped(cdp.handle(&error.to_string()), "an error");
+
+        let called = cdp.handle(&region_call(Some("S1")));
+        let mut metrics = layout_metrics();
+        metrics["cssVisualViewport"]["clientWidth"] = json!(100);
+        dropped(cdp.handle(&reply(&called.outgoing, metrics)), "a region outside the viewport");
+
+        let called = cdp.handle(&region_call(Some("S1")));
+        dropped(cdp.handle(&reply(&called.outgoing, json!({}))), "no layout metrics");
+
+        let called = cdp.handle(&region_call(Some("S1")));
+        let measured = cdp.handle(&reply(&called.outgoing, layout_metrics()));
+        dropped(cdp.handle(&reply(&measured.outgoing, json!({}))), "no data");
+
+        let called = cdp.handle(&region_call(Some("S1")));
+        let measured = cdp.handle(&reply(&called.outgoing, layout_metrics()));
+        dropped(cdp.handle(&reply(&measured.outgoing, json!({ "data": "not base64!" }))), "unreadable data");
         assert!(cdp.pending.is_empty());
     }
 
@@ -1514,7 +1650,7 @@ mod tests {
     fn the_clip_is_the_padded_element_cut_to_the_viewport() {
         let viewport = json!({ "pageX": 50, "pageY": 1200, "clientWidth": 1280, "clientHeight": 800 });
         let rect = |x: f64, y: f64, width: f64, height: f64| AnnotationRect { x, y, width, height };
-        let clip = |rect: AnnotationRect| screenshot_clip(&rect, &viewport);
+        let clip = |rect: AnnotationRect| screenshot_clip(&rect, &viewport, SCREENSHOT_PADDING);
         let expected = |x: f64, y: f64, width: f64, height: f64| {
             Some(json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 }))
         };
@@ -1523,7 +1659,22 @@ mod tests {
         assert_eq!(clip(rect(1250.0, 780.0, 100.0, 100.0)), expected(1292.0, 1972.0, 38.0, 28.0));
         assert_eq!(clip(rect(0.0, -100.0, 50.0, 50.0)), None);
         assert_eq!(clip(rect(1300.0, 10.0, 50.0, 50.0)), None);
-        assert_eq!(screenshot_clip(&rect(0.0, 0.0, 10.0, 10.0), &json!({ "pageX": 0 })), None);
+        assert_eq!(screenshot_clip(&rect(0.0, 0.0, 10.0, 10.0), &json!({ "pageX": 0 }), SCREENSHOT_PADDING), None);
+    }
+
+    #[test]
+    fn the_clip_of_a_region_is_its_rect_cut_to_the_viewport() {
+        let viewport = json!({ "pageX": 50, "pageY": 1200, "clientWidth": 1280, "clientHeight": 800 });
+        let rect = |x: f64, y: f64, width: f64, height: f64| AnnotationRect { x, y, width, height };
+        let clip = |rect: AnnotationRect| screenshot_clip(&rect, &viewport, 0.0);
+        let expected = |x: f64, y: f64, width: f64, height: f64| {
+            Some(json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 }))
+        };
+        assert_eq!(clip(rect(100.0, 80.0, 640.0, 320.0)), expected(150.0, 1280.0, 640.0, 320.0));
+        assert_eq!(clip(rect(0.0, 0.0, 1280.0, 800.0)), expected(50.0, 1200.0, 1280.0, 800.0));
+        assert_eq!(clip(rect(1200.0, 700.0, 200.0, 200.0)), expected(1250.0, 1900.0, 80.0, 100.0));
+        assert_eq!(clip(rect(-20.0, -10.0, 40.0, 30.0)), expected(50.0, 1200.0, 20.0, 20.0));
+        assert_eq!(clip(rect(1280.0, 10.0, 50.0, 50.0)), None);
     }
 
     #[test]
@@ -1540,10 +1691,43 @@ mod tests {
         assert!(cdp.expire(deadline - Duration::from_millis(1)).is_empty());
         let late = cdp.expire(deadline);
         assert_eq!(late.len(), 1);
-        assert_eq!(late[0].screenshot, None);
+        assert_eq!(late[0].as_ref().unwrap().screenshot, None);
         assert_eq!(cdp.next_deadline(), None);
         let answered_late = cdp.handle(&reply(&called.outgoing, layout_metrics()));
         assert!(answered_late.outgoing.is_empty() && answered_late.annotations.is_empty());
+    }
+
+    #[test]
+    fn a_region_whose_page_goes_or_whose_screenshot_is_late_is_dropped() {
+        let mut cdp = Cdp::default();
+        cdp.handle(&binding_call(Some("S1")));
+        cdp.handle(&region_call(Some("S1")));
+        let called = cdp.handle(&region_call(Some("S2")));
+        let detached = cdp.handle(r#"{"method":"Target.detachedFromTarget","params":{"sessionId":"S1"}}"#);
+        assert!(detached.outgoing.is_empty(), "a page that went is told nothing");
+        assert_eq!(detached.annotations.len(), 2);
+        assert_eq!(detached.annotations[0].as_ref().unwrap().annotation.kind, AnnotationKind::Element);
+        assert!(detached.annotations[1].as_ref().is_err_and(|error| error.contains("region")));
+        assert_eq!(cdp.pending.len(), 1);
+
+        let deadline = cdp.next_deadline().unwrap();
+        assert!(cdp.expire(deadline - Duration::from_millis(1)).is_empty());
+        let late = cdp.expire(deadline);
+        assert_eq!(late.len(), 1);
+        assert!(late[0].as_ref().is_err_and(|error| error.contains("region")));
+        assert_eq!(cdp.next_deadline(), None);
+        let answered_late = cdp.handle(&reply(&called.outgoing, layout_metrics()));
+        assert!(answered_late.outgoing.is_empty() && answered_late.annotations.is_empty());
+
+        cdp.handle(&region_call(Some("S3")));
+        let at_the_end = cdp.release(|_| true);
+        assert_eq!(at_the_end.len(), 1);
+        assert!(at_the_end[0].is_err());
+
+        let unflattened = cdp.handle(&region_call(None));
+        assert!(unflattened.outgoing.is_empty());
+        assert!(unflattened.annotations.into_iter().next().unwrap().is_err_and(|error| error.contains("region")));
+        assert!(cdp.pending.is_empty());
     }
 
     #[test]
@@ -1579,6 +1763,41 @@ mod tests {
         assert_eq!(payload["source"], json!({ "file": "src/Cart.tsx", "line": 12, "column": 5 }));
         assert_eq!(payload["component"], json!({ "name": "CartComponent", "tag": "app-cart" }));
         assert!(payload.get("screenshotPath").is_none());
+        assert_eq!(annotation.kind, AnnotationKind::Element);
+        assert!(payload.get("kind").is_none(), "an element's annotation names no kind");
+    }
+
+    #[test]
+    fn a_region_needs_neither_selector_nor_comment_but_an_area() {
+        let changed = |payload: &str, field: &str, value: Value| {
+            let mut payload: Value = serde_json::from_str(payload).unwrap();
+            payload[field] = value;
+            parse_annotation(&payload.to_string(), Uuid::new_v4(), 0)
+        };
+        let (region, delivery) = parse_annotation(REGION_PAYLOAD, Uuid::new_v4(), 0).unwrap();
+        assert_eq!(region.kind, AnnotationKind::Region);
+        assert_eq!((region.selector.as_str(), region.comment.as_str()), ("", ""));
+        assert_eq!(region.rect, AnnotationRect { x: 100.0, y: 80.0, width: 640.0, height: 320.0 });
+        assert_eq!(delivery, Delivery { session_id: None, is_new: false, sends: true });
+        assert_eq!(serde_json::to_value(&region).unwrap()["kind"], "region");
+
+        let region = |field: &str, value: Value| changed(REGION_PAYLOAD, field, value);
+        assert_eq!(region("comment", json!("Too wide")).unwrap().0.comment, "Too wide");
+        let rect = |width: f64, height: f64| region("rect", json!({ "x": 100, "y": 80, "width": width, "height": height }));
+        assert!(rect(0.0, 320.0).unwrap_err().contains("rect must have an area"));
+        assert!(rect(640.0, 0.0).unwrap_err().contains("rect must have an area"));
+        assert!(rect(-640.0, 320.0).unwrap_err().contains("rect must have an area"));
+        assert!(rect(0.5, 0.5).is_ok());
+        assert!(region("url", json!("")).unwrap_err().contains("url must be a non-empty string"));
+        assert!(region("selector", json!("x".repeat(1025))).unwrap_err().contains("selector must be a string of at most 1024 characters"));
+        assert!(region("comment", json!("x".repeat(4001))).unwrap_err().contains("comment must be a string of at most 4000 characters"));
+        assert!(region("kind", json!("circle")).is_err());
+
+        let element = |field: &str, value: Value| changed(PAYLOAD, field, value);
+        assert_eq!(element("kind", json!("element")).unwrap().0.kind, AnnotationKind::Element);
+        assert!(element("selector", json!("")).unwrap_err().contains("selector must be a non-empty string"));
+        assert!(element("comment", json!("")).unwrap_err().contains("comment must be a non-empty string"));
+        assert!(element("rect", json!({ "x": 0, "y": 0, "width": 0, "height": 0 })).is_ok(), "an element may have no area");
     }
 
     #[test]
@@ -1684,7 +1903,8 @@ mod tests {
     }
 
     /// Starts the real Google Chrome with a fresh repository profile, lets a page call the binding, checks the screenshot of
-    /// an element of a scrolled page and closes it again: `cargo test browser::tests::real_chrome -- --ignored`.
+    /// an element and of a region of a scrolled page, and what the page is told about the region, and closes it again:
+    /// `cargo test browser::tests::real_chrome -- --ignored`.
     #[tokio::test]
     #[ignore = "starts Google Chrome"]
     async fn real_chrome_reports_annotations_and_keeps_its_profile() {
@@ -1786,27 +2006,60 @@ mod tests {
         call("Runtime.evaluate", json!({ "expression": expression }), Some(&page_session)).await;
         let (_, screenshot) = tokio::time::timeout(Duration::from_secs(5), received.recv()).await.unwrap().unwrap();
         let png = screenshot.expect("the annotation of the scrolled page came without a screenshot");
-        // Chrome decodes the PNG on the page itself; `pixel` reads the colour at CSS pixels of the clip.
-        let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
-        let decode = format!(
-            "new Promise((resolve, reject) => {{ const image = new Image(); image.onload = () => {{ \
-             const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; \
-             const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const ratio = devicePixelRatio; \
-             const pixel = (x, y) => \
-             context.getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1).data[1] < 128 ? 'red' : 'white'; \
-             resolve(JSON.stringify({{ width: image.width / ratio, height: image.height / ratio, \
-             outside: [pixel(6.5, 28), pixel(89.5, 28), pixel(48, 6.5), pixel(48, 49.5)], \
-             inside: [pixel(9.5, 28), pixel(86.5, 28), pixel(48, 9.5), pixel(48, 46.5)] }})); }}; \
-             image.onerror = reject; image.src = {data_url:?}; }})"
-        );
-        let decode = json!({ "expression": decode, "awaitPromise": true, "returnByValue": true });
-        let decoded = call("Runtime.evaluate", decode, Some(&page_session)).await;
+        // Chrome decodes a PNG on the page itself: the parameters of a `Runtime.evaluate` that answers its size in CSS
+        // pixels and `probes` (members of a JS object), in which `pixel` reads the colour at CSS pixels of the clip.
+        let decoding = |png: &[u8], probes: &str| {
+            let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+            let decode = format!(
+                "new Promise((resolve, reject) => {{ const image = new Image(); image.onload = () => {{ \
+                 const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; \
+                 const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const ratio = devicePixelRatio; \
+                 const pixel = (x, y) => \
+                 context.getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1).data[1] < 128 ? 'red' : 'white'; \
+                 resolve(JSON.stringify({{ width: image.width / ratio, height: image.height / ratio, {probes} }})); }}; \
+                 image.onerror = reject; image.src = {data_url:?}; }})"
+            );
+            json!({ "expression": decode, "awaitPromise": true, "returnByValue": true })
+        };
+        let probes = "outside: [pixel(6.5, 28), pixel(89.5, 28), pixel(48, 6.5), pixel(48, 49.5)], \
+                      inside: [pixel(9.5, 28), pixel(86.5, 28), pixel(48, 9.5), pixel(48, 46.5)]";
+        let decoded = call("Runtime.evaluate", decoding(&png, probes), Some(&page_session)).await;
         let clip: Value = serde_json::from_str(decoded["result"]["result"]["value"].as_str().unwrap()).unwrap();
         println!("screenshot of the scrolled page: {clip}");
         assert_eq!(clip["width"], 96);
         assert_eq!(clip["height"], 56);
         assert_eq!(clip["outside"], json!(["white", "white", "white", "white"]), "the padding shows the element");
         assert_eq!(clip["inside"], json!(["red", "red", "red", "red"]), "the clip misses the element");
+
+        // A region that is the target with 10 px of the page around it: its PNG shows just that, and the page is told.
+        let listen = format!("globalThis.{CAPTURED_CALLBACK} = (isCaptured) => {{ globalThis.capturedRegion = isCaptured; }}");
+        call("Runtime.evaluate", json!({ "expression": listen }), Some(&page_session)).await;
+        let mut payload: Value = serde_json::from_str(REGION_PAYLOAD).unwrap();
+        payload["rect"] = json!({ "x": 90, "y": 290, "width": 100, "height": 60 });
+        let expression = format!("window.{BINDING}({})", serde_json::to_string(&payload.to_string()).unwrap());
+        call("Runtime.evaluate", json!({ "expression": expression }), Some(&page_session)).await;
+        let (region, screenshot) = tokio::time::timeout(Duration::from_secs(5), received.recv()).await.unwrap().unwrap();
+        assert_eq!(region.kind, AnnotationKind::Region);
+        let png = screenshot.expect("the region came without a screenshot");
+        let probes = "outside: [pixel(8.5, 30), pixel(91.5, 30), pixel(50, 8.5), pixel(50, 51.5)], \
+                      inside: [pixel(11.5, 30), pixel(88.5, 30), pixel(50, 11.5), pixel(50, 48.5)]";
+        let decoded = call("Runtime.evaluate", decoding(&png, probes), Some(&page_session)).await;
+        let clip: Value = serde_json::from_str(decoded["result"]["result"]["value"].as_str().unwrap()).unwrap();
+        println!("screenshot of the region: {clip}");
+        assert_eq!(clip["width"], 100, "the PNG is not the region's width times the device pixel ratio");
+        assert_eq!(clip["height"], 60, "the PNG is not the region's height times the device pixel ratio");
+        assert_eq!(clip["outside"], json!(["white", "white", "white", "white"]), "the region is not where the page put it");
+        assert_eq!(clip["inside"], json!(["red", "red", "red", "red"]), "the region misses the target");
+        let was_told = json!({ "expression": "globalThis.capturedRegion === true", "returnByValue": true });
+        let mut is_told = false;
+        for _ in 0..50 {
+            if call("Runtime.evaluate", was_told.clone(), Some(&page_session)).await["result"]["result"]["value"] == true {
+                is_told = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(is_told, "the page was not told that its region was captured");
 
         registry.close(id).await;
         let profile = Profile::of(&browser_dir, &repo_path, id);

@@ -8,6 +8,13 @@ import type { Screenshot } from "../chat.types";
 const MAX_LISTED_STYLES = 8;
 const ANNOTATION_HEADING = /^### Annotation \d+$/;
 const IMAGE_REFERENCE = /^\[Image #(\d+)\]$/;
+/** What stands for the comment of a screenshot that was handed over without one. */
+const SCREENSHOT_CAPTION = "Screenshot";
+
+/** `comment` as a chip, a card or a title shows it: itself, or `SCREENSHOT_CAPTION` for the empty one a region may have. */
+export function annotationCaption(comment: string): string {
+  return comment.trim() || SCREENSHOT_CAPTION;
+}
 
 /**
  * The prompt that sends `annotations` along with the user's `text`: the filled prompt file, then the text; only the text
@@ -35,9 +42,17 @@ export function formatAnnotations(annotations: readonly StoredBrowserAnnotation[
     .join("\n\n");
 }
 
-/** One annotation as a compact Markdown block headed `### Annotation <number>`; `imageNumber` is the prompt image of its screenshot. */
+/**
+ * One annotation as a compact Markdown block headed `### Annotation <number>`; `imageNumber` is the prompt image of its
+ * screenshot. A region (the widget's screenshot tool) says so in place of the element's text, box, styles and HTML, lists
+ * the notes written onto it and may go without a comment.
+ */
 export function formatAnnotation(annotation: StoredBrowserAnnotation, number: number, imageNumber?: number): string {
-  const facts = [`- Page: ${annotation.title ? `${annotation.title} – ` : ""}${annotation.url}`, `- Element: ${codeSpan(annotation.selector)}`];
+  const isRegion = annotation.kind === "region";
+  const facts = [`- Page: ${annotation.title ? `${annotation.title} – ` : ""}${annotation.url}`];
+  if (annotation.selector) {
+    facts.push(`- Element: ${codeSpan(annotation.selector)}`);
+  }
   if (annotation.source) {
     facts.push(`- Source: ${codeSpan(sourceLocation(annotation))}`);
   }
@@ -47,18 +62,28 @@ export function formatAnnotation(annotation: StoredBrowserAnnotation, number: nu
   if (imageNumber !== undefined) {
     facts.push(`- Screenshot: [Image #${imageNumber}]`);
   }
-  const elementText = collapseWhitespace(annotation.text);
-  if (elementText) {
-    facts.push(`- Text: ${elementText}`);
-  }
   const { rect, viewport } = annotation;
   const [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(Math.round);
-  facts.push(`- Box: ${width}×${height} at (${x}, ${y}) in a ${Math.round(viewport.width)}×${Math.round(viewport.height)} viewport`);
-  const styles = Object.entries(annotation.styles).slice(0, MAX_LISTED_STYLES);
-  if (styles.length) {
-    facts.push(`- Styles: ${styles.map(([name, value]) => `${name}: ${value}`).join("; ")}`);
+  const box = `${width}×${height} at (${x}, ${y}) in a ${Math.round(viewport.width)}×${Math.round(viewport.height)} viewport`;
+  if (isRegion) {
+    const element = annotation.selector ? ", and the element is the smallest one around it" : "";
+    facts.push(`- Region: ${box}; the screenshot shows it with what I drew and wrote on it${element}`);
+    const notes = annotation.text.split("\n").map(collapseWhitespace).filter(Boolean);
+    if (notes.length) {
+      facts.push(`- Notes: ${notes.join(" | ")}`);
+    }
+  } else {
+    const elementText = collapseWhitespace(annotation.text);
+    if (elementText) {
+      facts.push(`- Text: ${elementText}`);
+    }
+    facts.push(`- Box: ${box}`);
+    const styles = Object.entries(annotation.styles).slice(0, MAX_LISTED_STYLES);
+    if (styles.length) {
+      facts.push(`- Styles: ${styles.map(([name, value]) => `${name}: ${value}`).join("; ")}`);
+    }
   }
-  const parts = [`### Annotation ${number}`, quote(annotation.comment), facts.join("\n")];
+  const parts = [`### Annotation ${number}`, ...(annotation.comment.trim() ? [quote(annotation.comment)] : []), facts.join("\n")];
   if (annotation.outerHtml.trim()) {
     parts.push(fence(annotation.outerHtml, "html"));
   }
@@ -67,8 +92,9 @@ export function formatAnnotation(annotation: StoredBrowserAnnotation, number: nu
 
 /** An annotation as a sent prompt tells it again (`parseAnnotatedPrompt`), for the chat to show instead of its Markdown block. */
 export interface SentAnnotation {
+  /** Empty for a region that was handed over without one. */
   comment: string;
-  /** A short name of the element, as `annotationElementLabel` gives it. */
+  /** A short name of the element, as `annotationElementLabel` gives it; empty for a region without an element. */
   label: string;
   /** The page the element is on, as the block names it. */
   page: string;
@@ -117,7 +143,8 @@ export function parseAnnotatedPrompt(text: string): { annotations: SentAnnotatio
     }
     const comment = commentLines.join("\n").trim();
     const selector = codeSpanContent(facts.get("Element") ?? "");
-    if (!comment || !selector) return undefined;
+    // Only a region goes without a comment or an element.
+    if ((!comment || !selector) && !facts.has("Region")) return undefined;
     const source = parseSourceLocation(codeSpanContent(facts.get("Source") ?? ""));
     const component = /^(`+)(.+?)\1/.exec(facts.get("Component") ?? "")?.[2];
     const imageNumber = Number(IMAGE_REFERENCE.exec(facts.get("Screenshot") ?? "")?.[1]);
@@ -133,11 +160,11 @@ export function parseAnnotatedPrompt(text: string): { annotations: SentAnnotatio
   return { annotations, text: lines.slice(index).join("\n").trim() };
 }
 
-/** A prompt as a short line for a session's title or a queued row: the user's own text, else the first annotation's comment. */
+/** A prompt as a short line for a session's title or a queued row: the user's own text, else the first annotation's caption. */
 export function promptSummary(text: string): string {
   const parsed = parseAnnotatedPrompt(text);
   if (!parsed) return text;
-  return parsed.text || parsed.annotations[0].comment;
+  return parsed.text || annotationCaption(parsed.annotations[0].comment);
 }
 
 /** Where the annotated element is rendered as `file:line[:column]`; empty without a source. */
@@ -147,7 +174,10 @@ export function sourceLocation(annotation: StoredBrowserAnnotation): string {
   return source.column === undefined ? `${source.file}:${source.line}` : `${source.file}:${source.line}:${source.column}`;
 }
 
-/** A short name of the annotated element for its chip: the source file's name and line, else its component, else its tag and selector's last part. */
+/**
+ * A short name of the annotated element for its chip: the source file's name and line, else its component, else its tag
+ * and selector's last part; empty for a region without an element.
+ */
 export function annotationElementLabel(annotation: StoredBrowserAnnotation): string {
   return elementLabel({
     source: annotation.source && { file: annotation.source.file, line: annotation.source.line },
@@ -160,6 +190,7 @@ export function annotationElementLabel(annotation: StoredBrowserAnnotation): str
 function elementLabel({ source, component, selector, tag }: { source?: { file: string; line: number }; component?: string; selector: string; tag?: string }): string {
   if (source) return `${baseName(source.file)}:${source.line}`;
   if (component) return component;
+  if (!selector) return "";
   const selectorParts = selector.split(/\s*>\s*|\s+/).filter(Boolean);
   const lastPart = selectorParts[selectorParts.length - 1] ?? selector;
   if (!tag || lastPart.toLowerCase().startsWith(tag)) return lastPart;

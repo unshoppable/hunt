@@ -49,6 +49,23 @@ pub struct Report {
     pub swf_record_at: Option<i64>,
 }
 
+/// What an annotation marks on its page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotationKind {
+    /// An element the person picked.
+    #[default]
+    Element,
+    /// A region of the viewport the person dragged out and drew on.
+    Region,
+}
+
+impl AnnotationKind {
+    fn is_element(&self) -> bool {
+        *self == AnnotationKind::Element
+    }
+}
+
 /// An annotation a person made with the review widget on a preview page of the VM, as the review server stored it
 /// (mirror of `StoredBrowserAnnotation` in `libs/domain/src/review/browser-annotation.utils.ts`); unknown fields are ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -58,18 +75,22 @@ pub struct Annotation {
     pub id: String,
     /// When the review server received it (Unix ms).
     pub created_at: i64,
+    /// What it marks: an element unless the payload says `"region"` (mirror of `kind?: "region"` on `BrowserAnnotation`
+    /// there), and only then part of the frontend payload.
+    #[serde(default, skip_serializing_if = "AnnotationKind::is_element")]
+    pub kind: AnnotationKind,
     pub url: String,
     pub title: String,
-    /// A CSS selector that matches the picked element only.
+    /// A CSS selector that matches the picked element only; for a region the smallest element around it, if any.
     pub selector: String,
-    /// The element's visible text, shortened.
+    /// The element's visible text, shortened; for a region what the person wrote onto it, one note per line.
     pub text: String,
-    /// The element's HTML, shortened.
+    /// The element's HTML, shortened; empty for a region.
     pub outer_html: String,
-    /// The element's box in CSS pixels of the viewport.
+    /// The box of the element, or the region, in CSS pixels of the viewport.
     pub rect: AnnotationRect,
     pub viewport: AnnotationViewport,
-    /// A few computed styles of the element, by CSS property.
+    /// A few computed styles of the element, by CSS property; none for a region.
     pub styles: BTreeMap<String, String>,
     /// Where the element is rendered in the app's sources, when the page tells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,7 +99,7 @@ pub struct Annotation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<AnnotationComponent>,
     pub comment: String,
-    /// The PNG of the element Hunt captured in the local Chrome, as an absolute path on this Mac; never read from the page
+    /// The PNG of the element or the region Hunt captured in the local Chrome, as an absolute path on this Mac; never read from the page
     /// or a VM, so neither can point Hunt at a local file.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub screenshot_path: Option<String>,
@@ -249,6 +270,21 @@ mod tests {
         assert_eq!(annotation.component, Some(AnnotationComponent { name: "CartComponent".into(), tag: "app-cart".into() }));
         assert_eq!(annotation.comment, "Make it blue");
         assert_eq!(annotation.screenshot_path, None);
+    }
+
+    #[test]
+    fn the_kind_of_an_annotation_is_an_element_unless_it_says_region() {
+        let Some(Message::Annotation(element)) = parse_message(ANNOTATION) else { panic!("no annotation read") };
+        assert_eq!(element.kind, AnnotationKind::Element);
+        assert!(serde_json::to_value(&element).unwrap().get("kind").is_none());
+
+        let with_kind = |kind: &str| ANNOTATION.replace(r#""extra":true"#, &format!(r#""kind":"{kind}""#));
+        let Some(Message::Annotation(named)) = parse_message(&with_kind("element")) else { panic!("no annotation read") };
+        assert_eq!(named, element);
+        let Some(Message::Annotation(region)) = parse_message(&with_kind("region")) else { panic!("no annotation read") };
+        assert_eq!(region.kind, AnnotationKind::Region);
+        assert_eq!(serde_json::to_value(&region).unwrap()["kind"], "region");
+        assert_eq!(parse_message(&with_kind("circle")), None);
     }
 
     #[test]

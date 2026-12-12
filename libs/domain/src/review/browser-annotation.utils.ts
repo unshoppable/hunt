@@ -3,7 +3,10 @@
  * local session: the element they picked and what they wrote about it. On a VM the review server
  * (`apps/session/src/review/review-server.service.ts`) validates and stores it and the status helper delivers it once to
  * the desktop client; a local Chrome hands it to the desktop client through a CDP binding. The client shows it above the
- * session's composer and sends it along with the next prompt.
+ * session's composer and sends it along with the next prompt. In a Chrome Hunt is attached to, the widget's screenshot
+ * tool makes an annotation of a region instead (`kind`): an area of the viewport the person dragged out and drew and
+ * wrote on, which Hunt captures as it shows then. Only the CDP binding carries one: `parseBrowserAnnotation` reads
+ * annotations of elements, so the review server takes no region, whose picture nobody could capture there.
  */
 import { isRecord } from "../shared/json-rpc.utils.ts";
 
@@ -30,6 +33,12 @@ export interface AnnotationComponent {
 }
 
 export interface BrowserAnnotation {
+  /**
+   * `region` for an area of the viewport captured with the screenshot tool; an annotation of a picked element has none.
+   * A region's element is the smallest one around it, its `text` what the person wrote onto it, one note per line, and
+   * its `outerHtml` and `styles` are empty.
+   */
+  kind?: "region";
   /** The page's URL. */
   url: string;
   /** The page's title. */
@@ -40,13 +49,14 @@ export interface BrowserAnnotation {
   text: string;
   /** The element's HTML, shortened. */
   outerHtml: string;
-  /** The element's box in CSS pixels of the viewport. */
+  /** The box of the element, or of the region, in CSS pixels of the viewport. */
   rect: AnnotationRect;
   viewport: { width: number; height: number };
   /** A few computed styles of the element that tell its look, by CSS property. */
   styles: Record<string, string>;
   source?: AnnotationSource;
   component?: AnnotationComponent;
+  /** What the person wrote about it; a region may go without. */
   comment: string;
 }
 
@@ -57,8 +67,8 @@ export interface StoredBrowserAnnotation extends BrowserAnnotation {
   /** When the review server received it, in ms since the epoch. */
   createdAt: number;
   /**
-   * A PNG of the element on this Mac, which the desktop client captured itself over CDP (a local session's Chrome only);
-   * never read from the page or a VM.
+   * A PNG of the element, or of the region with what the person drew and wrote on it, on this Mac, which the desktop
+   * client captured itself over CDP (a Chrome Hunt is attached to only); never read from the page or a VM.
    */
   screenshotPath?: string;
 }

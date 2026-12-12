@@ -251,6 +251,19 @@ and its screenshots as below, while its agent stays on the VM's Chromium (the *D
   `sends` and `createsSubSession`. The main window alone carries those out (`deliverAnnotation` in
   `chat/chat.store-slice.ts`), so the prompt is sent once: a new sub session starts with the parent's agent setup and
   the annotation as its first prompt, or with the annotation above its composer.
+- **Screenshot tool**: on a page with the binding the widget shows a second button, "Screenshot" (a copy of the widget
+  that mounted before Hunt attached, as the review server's on a preview host does, shows it once Hunt's copy runs into
+  its guard). A drag selects an area of the viewport like ⇧⌘4; a pen and text notes in four colours mark it up on the
+  page itself (undo with the button or ⌘Z; Enter ends a note, ⇧Enter starts its next line), and the comment box, which
+  moves with a drag of its tool row, hands it over, with a comment or without. The widget reports a region
+  (`kind: "region"`: the rect, the smallest element around it with its source location or component, the notes as
+  `text`), takes its own controls off the page and leaves the marks; Hunt captures exactly the rect, so the marks are in
+  the PNG, and tells the page through `__huntReviewCaptured` whether it did (`deliverRegion` in
+  `apps/session/src/review/annotation-delivery.utils.ts`; the widget waits 3 s, then shows its controls again with the
+  reason). A region Hunt could not capture is dropped instead of reported without its picture. The prompt names it as
+  `- Region: …` with its notes (`formatAnnotation`); a region without a comment shows as "Screenshot" in the chip, the
+  card and the title of a new sub session. A browser Hunt is not attached to has no "Screenshot" button, and the review
+  server takes no region, since nobody could capture it there.
 
 Claude in Chrome stays available next to it, with the user's own Chrome and sign-ins: the prompt sends the agent there
 for every site other than the app it works on, and to Playwright when Claude in Chrome is off.
@@ -1020,7 +1033,7 @@ app (`uses` in meta.json, recorded by `session-config`): opening the session, th
 starts the stopped services of every app one of whose services runs (`servicesToComplete`), so a UI comes back with
 its backend.
 
-Every HTML page of a guarded port host carries a review widget, like Amp's: a *Review* button in the corner starts
+Every HTML page of a guarded port host carries a review widget, like Amp's: a *Review* button at the bottom starts
 picking, the element under the pointer is outlined, a click picks it and opens a comment box, and *Add* posts the
 annotation (the page's URL and title, a unique CSS selector, the element's text, shortened HTML, box and a few computed
 styles, its source file and line where React's debug info or a `data-source`/`data-inspector-*` attribute tells it,
@@ -1034,7 +1047,7 @@ hunt.json, a single page with the response header `x-hunt-review-widget: off`. T
 annotation as a file in `/run/hunt-review/annotations`; the status helper (below) takes them out and sends each once
 to Hunt, which emits `review:annotation` and shows it as a chip above the session's composer
 (`apps/client/src/chat/prompt/PromptInput.tsx`). An annotation of a preview page is not sent by itself (only the widget in a
-Chrome Hunt is attached to offers "Send" and the session dropdown, see "Review widget" above): the next prompt the user sends carries every chip,
+Chrome Hunt is attached to offers "Send", the session dropdown and the screenshot tool, see "Review widget" above): the next prompt the user sends carries every chip,
 formatted by `apps/client/src/chat/prompt/annotation-prompt.utils.ts` into `apps/client/prompts/chat/browser-annotations.user-prompt.md`,
 also with an empty text, and clears them; an annotation's screenshot (local Chrome only, see "Review widget" above) goes
 along as an image after the attached ones. The chat shows such a prompt as the user's own text with one card per

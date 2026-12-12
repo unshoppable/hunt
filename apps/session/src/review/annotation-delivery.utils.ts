@@ -5,7 +5,8 @@
  * every page, which takes the annotation straight to Hunt, and injects the widget before the page's document exists.
  * Through the binding the widget also asks Hunt for the sessions an annotation can go to and says which one it goes to
  * and whether it is sent at once; the review server knows no sessions, so its annotations go to the composer of the VM's
- * session.
+ * session. A region of the screenshot tool goes through the binding alone: Hunt captures it and tells the page once it
+ * did (`deliverRegion`).
  */
 import type { BrowserAnnotation } from "../../../../libs/domain/src/review/browser-annotation.utils.ts";
 
@@ -28,6 +29,11 @@ export type PostJson = (url: string, body: string) => Promise<PostResponse>;
 export const SESSIONS_REQUEST = "sessions";
 /** The global of the page Hunt calls with the `ReviewSessions` after a `SESSIONS_REQUEST`. */
 export const SESSIONS_CALLBACK = "__huntReviewSessions";
+
+/** The global of the page Hunt calls after a region annotation with whether it captured the region (see `deliverRegion`). */
+export const CAPTURED_CALLBACK = "__huntReviewCaptured";
+/** How long the widget waits for Hunt to capture a region; Hunt itself gives up after 2 s (`SCREENSHOT_TIMEOUT` in `agent/browser.rs`). */
+export const CAPTURE_TIMEOUT_MS = 3_000;
 
 /** A session an annotation can go to: the main session of the Chrome's worktree or one of its sub sessions. */
 export interface ReviewSession {
@@ -106,6 +112,36 @@ export async function deliverAnnotation(
   }
   const response = await postJson(REVIEW_ENDPOINT, JSON.stringify(annotation));
   if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+}
+
+/**
+ * Hands the region `annotation` to Hunt through the CDP binding and resolves once Hunt captured the region, which shows
+ * the page as it is then: until this settles the widget keeps the person's marks on the page and its own controls off
+ * it. Rejects when the page has no binding, when Hunt could not capture the region and when it does not answer within
+ * `timeoutMs`, as a Hunt that knows no regions does.
+ */
+export function deliverRegion(
+  annotation: BrowserAnnotation,
+  delivery: AnnotationDelivery,
+  globals: Record<string, unknown>,
+  timeoutMs: number = CAPTURE_TIMEOUT_MS,
+): Promise<void> {
+  const binding = globals[REVIEW_BINDING];
+  if (typeof binding !== "function") return Promise.reject(new Error("Hunt is not attached to this page"));
+  return new Promise((resolve, reject) => {
+    const settle = (failure?: string) => {
+      clearTimeout(timer);
+      delete globals[CAPTURED_CALLBACK];
+      if (failure) {
+        reject(new Error(failure));
+      } else {
+        resolve();
+      }
+    };
+    const timer = setTimeout(() => settle("Hunt did not answer"), timeoutMs);
+    globals[CAPTURED_CALLBACK] = (isCaptured: unknown) => settle(isCaptured === true ? undefined : "Hunt could not capture the area");
+    binding.call(globals, JSON.stringify({ ...annotation, delivery }));
+  });
 }
 
 /** The parts of the document that decide when the widget can mount. */

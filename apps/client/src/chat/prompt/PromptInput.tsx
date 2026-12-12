@@ -24,7 +24,7 @@ import { fileReference, insertImageReference, insertReference, removeImageRefere
 import { useFileDrop } from "../file-drop.hook";
 import { attachMentionedImages, pathMentions } from "../path-mention.utils";
 import { pastedPaths } from "../path-paste.utils";
-import { annotationElementLabel, annotationScreenshots, annotationTooltip, promptWithAnnotations } from "./annotation-prompt.utils";
+import { annotationCaption, annotationElementLabel, annotationScreenshots, annotationTooltip, promptWithAnnotations } from "./annotation-prompt.utils";
 import { AnnotationChip } from "./AnnotationChip";
 
 /** One agent config dropdown (model, effort, …) shown in the prompt toolbar. */
@@ -469,14 +469,14 @@ export function PromptInput({
               {annotations.map((annotation) => (
                 <AnnotationChip
                   key={annotation.id}
-                  comment={annotation.comment}
+                  comment={annotationCaption(annotation.comment)}
                   label={annotationElementLabel(annotation)}
                   title={annotationTooltip(annotation)}
                   imageUrl={annotation.screenshotPath ? assetUrl(annotation.screenshotPath) : undefined}
                 >
                   <button
                     type="button"
-                    aria-label={`Remove the annotation "${annotation.comment}"`}
+                    aria-label={`Remove the annotation "${annotationCaption(annotation.comment)}"`}
                     onClick={() => onRemoveAnnotation(annotation.id)}
                     className={REMOVE_CHIP_BUTTON}
                   >

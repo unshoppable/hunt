@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StoredBrowserAnnotation } from "../../../../../libs/domain/src/review/browser-annotation.utils.ts";
 import {
+  annotationCaption,
   annotationElementLabel,
   annotationScreenshots,
   annotationTooltip,
@@ -117,6 +118,63 @@ describe("component and screenshot", () => {
     const formatted = formatAnnotations(annotations, 2);
     expect(formatted.match(/\[Image #\d+\]/g)).toEqual(["[Image #2]", "[Image #3]"]);
     expect(annotationScreenshots(annotations).map((screenshot) => screenshot.path)).toEqual(["/a/1.png", "/a/3.png"]);
+  });
+});
+
+describe("region", () => {
+  const region = (overrides: Partial<StoredBrowserAnnotation> = {}) =>
+    annotation({ kind: "region", text: "Wert fehlt\nhier\n\nzu eng", outerHtml: "", styles: {}, rect: { x: 180, y: 150, width: 820, height: 270 }, screenshotPath: "/a/1.png", ...overrides });
+
+  it("renders the region with its screenshot and notes in place of the element's text, box, styles and HTML", () => {
+    expect(formatAnnotation(region(), 1, 3)).toBe(
+      [
+        "### Annotation 1",
+        "",
+        "> Make it blue",
+        "",
+        "- Page: Cart – https://app.example/cart",
+        "- Element: `main > button.buy`",
+        "- Source: `src/cart/Cart.tsx:12:5`",
+        "- Screenshot: [Image #3]",
+        "- Region: 820×270 at (180, 150) in a 1280×800 viewport; the screenshot shows it with what I drew and wrote on it, and the element is the smallest one around it",
+        "- Notes: Wert fehlt | hier | zu eng",
+      ].join("\n"),
+    );
+  });
+
+  it("goes without a comment, an element and notes", () => {
+    expect(formatAnnotation(region({ comment: " ", selector: "", source: undefined, text: "" }), 2, 1)).toBe(
+      [
+        "### Annotation 2",
+        "",
+        "- Page: Cart – https://app.example/cart",
+        "- Screenshot: [Image #1]",
+        "- Region: 820×270 at (180, 150) in a 1280×800 viewport; the screenshot shows it with what I drew and wrote on it",
+      ].join("\n"),
+    );
+  });
+
+  it("is read back from a prompt, also without a comment or an element, and captioned as a screenshot then", () => {
+    const annotations = [region({ comment: "" }), annotation({ id: "2" }), region({ id: "3", comment: "", selector: "", source: undefined, text: "" })];
+    const prompt = promptWithAnnotations(annotations, "Fix both");
+    expect(parseAnnotatedPrompt(prompt)).toEqual({
+      annotations: [
+        { comment: "", label: "Cart.tsx:12", page: "Cart – https://app.example/cart", imageNumber: 1 },
+        { comment: "Make it blue", label: "Cart.tsx:12", page: "Cart – https://app.example/cart" },
+        { comment: "", label: "", page: "Cart – https://app.example/cart", imageNumber: 2 },
+      ],
+      text: "Fix both",
+    });
+    expect(promptSummary(promptWithAnnotations([region({ comment: "" })], ""))).toBe("Screenshot");
+    expect(annotationCaption("")).toBe("Screenshot");
+    expect(annotationCaption(" Make it blue ")).toBe("Make it blue");
+    expect(annotationElementLabel(region({ selector: "", source: undefined }))).toBe("");
+    expect(annotationTooltip(region({ comment: "", source: undefined, selector: "#preview" }))).toBe("#preview\nCart – https://app.example/cart");
+  });
+
+  it("does not read an element's block without a comment or an element", () => {
+    const withoutComment = promptWithAnnotations([annotation()], "").replace("> Make it blue\n\n", "");
+    expect(parseAnnotatedPrompt(withoutComment)).toBeUndefined();
   });
 });
 

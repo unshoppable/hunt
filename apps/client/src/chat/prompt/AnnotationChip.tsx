@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { CommentIcon } from "../../ui/Icons";
 
 /**
- * An annotation of the review widget as a chip: a thumbnail of the element's screenshot (else a comment icon), the
- * comment and a short name of the element, above the composer, which passes `children` for its remove button. A sent
+ * An annotation of the review widget as a chip: a thumbnail of the element's or the region's screenshot (else a comment
+ * icon), the comment and a short name of the element, above the composer, which passes `children` for its remove button. A sent
  * prompt's bubble shows `SentAnnotationCard` instead.
  */
 export function AnnotationChip({ comment, label, title, imageUrl, children }: { comment: string; label: string; title: string; imageUrl?: string; children?: ReactNode }) {

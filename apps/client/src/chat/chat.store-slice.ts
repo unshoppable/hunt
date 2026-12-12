@@ -20,7 +20,7 @@ import { titleFromPrompt } from "../sessions/session-labels.utils";
 import { useAgentDefaultsStore } from "./agent-defaults.store";
 import { usePlanUsageStore } from "../accounts/plan-usage.store";
 import { useSettingsStore } from "../settings/settings.store";
-import { annotationScreenshots, promptSummary, promptWithAnnotations } from "./prompt/annotation-prompt.utils";
+import { annotationCaption, annotationScreenshots, promptSummary, promptWithAnnotations } from "./prompt/annotation-prompt.utils";
 import { isIdleOnlyCommand } from "./prompt/slash-commands.utils";
 
 export type SessionMode = { id: string; name: string; description?: string | null };
@@ -653,7 +653,7 @@ export function createChatSlice(set: HuntSet, get: HuntGet, turns: ChatTurns): C
       const parentChat = get().chats[huntSessionId];
       const setup = parentChat ? agentSetupOf(parentChat) : { configValues: {}, modeId: "default" };
       try {
-        const id = await get().createSubSession(huntSessionId, titleFromPrompt(annotation.comment), null, { setup, prompt: sends ? prompt : null }, true);
+        const id = await get().createSubSession(huntSessionId, titleFromPrompt(annotationCaption(annotation.comment)), null, { setup, prompt: sends ? prompt : null }, true);
         if (!sends) {
           add(id);
         }

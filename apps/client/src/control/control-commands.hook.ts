@@ -7,6 +7,7 @@ import { useIdeStore } from "../ide/ide.store";
 import { useChecksStore } from "../checks/checks.store";
 import { commands } from "../ipc/commands";
 import { listenTo } from "../ipc/events";
+import { DEFAULT_TILE_COUNT } from "../live-edits/live-edits.utils";
 import { useHuntStore } from "../sessions/hunt.store";
 import { useSessionViewStore, type RightTab } from "../sessions/inspector.store";
 import type { SessionView } from "../sessions/session.types";
@@ -31,6 +32,7 @@ const TAB_STATE_READERS: { [Tab in RightTab]: (session: SessionView) => Promise<
   diff: (session) => runDiffCommand(session, undefined),
   git: (session) => runGitCommand(session, undefined),
   editor: (session) => runEditorCommand(session, undefined),
+  liveEdits: (session) => Promise.resolve({ tiles: useSessionViewStore.getState().views[session.id]?.liveEditTiles ?? DEFAULT_TILE_COUNT }),
   graph: (session) => runGraphCommand(session, undefined),
   pullRequest: readPullRequestState,
   desktop: (session) => runDesktopCommand(session, undefined),

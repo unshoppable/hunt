@@ -71,7 +71,7 @@ export const KEYMAP_COMMANDS = [
   },
   { id: "editor.back", label: "Navigate back", group: "Editor", scope: "app", defaults: ["Meta+[", "Alt+Meta+ArrowLeft"] },
   { id: "editor.forward", label: "Navigate forward", group: "Editor", scope: "app", defaults: ["Meta+]", "Alt+Meta+ArrowRight"] },
-  { id: "editor.selectInTree", label: "Select the file in the project tree; in the change list, open it in the editor", group: "Editor", scope: "app", defaults: ["Shift+Meta+2"] },
+  { id: "editor.selectInTree", label: "Select the file in the project tree; in the change list and the Live Edits tab, open it in the editor", group: "Editor", scope: "app", defaults: ["Shift+Meta+2"] },
   {
     id: "editor.deleteInTree",
     label: "Delete the selected files and folders",

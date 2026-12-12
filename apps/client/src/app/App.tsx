@@ -51,10 +51,12 @@ import { useScriptRunRequests } from "../terminal/script-runs.hook";
 import { useDiagramFileRequests } from "../sessions/diagram-file-requests.hook";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { FactoryPanel } from "../factory/FactoryPanel";
+import { LiveEditsPanel } from "../live-edits/LiveEditsPanel";
+import { watchDeletedFiles } from "../live-edits/live-edits.store";
 import { isTerminalActive } from "../terminal/terminal-tabs.utils";
 import { HEADER_BAR } from "../ui/bars.constants";
 import { TAB_BUTTON, TAB_INACTIVE } from "../ui/buttons.constants";
-import { BranchIcon, CodeIcon, DiagramIcon, DiffIcon, FactoryIcon, GlobeIcon, Spinner, MonitorIcon, PullRequestIcon, TaskListIcon, TerminalIcon } from "../ui/Icons";
+import { BranchIcon, CodeIcon, DiagramIcon, DiffIcon, FactoryIcon, GlobeIcon, Spinner, MonitorIcon, PencilIcon, PullRequestIcon, TaskListIcon, TerminalIcon } from "../ui/Icons";
 import { shortcutCommand } from "../ui/shortcuts.utils";
 import { StatusToasts } from "../ui/StatusToasts";
 import { TabButton, type TabDot } from "../ui/TabButton";
@@ -216,6 +218,9 @@ export function App() {
   // Each session's editor shows the tabs, carets and scroll positions it was left with, also after a restart.
   useEffect(() => rememberEditors(), []);
 
+  // The Live Edits tab shows the files an agent deleted, also those it deleted while another tab showed.
+  useEffect(() => watchDeletedFiles(), []);
+
   // The window starts hidden (see tauri.conf.json) and appears once it has its remembered bounds; on first use it is
   // 1600 px wide (or as wide as the screen) and as tall as the screen.
   useEffect(() => {
@@ -317,6 +322,7 @@ export function App() {
               <TabButton isActive={rightTab === "diff"} onClick={() => setRightTab("diff")} icon={<DiffIcon />} label="Diff" commentCount={reviewCommentCount} />
               <TabButton isActive={rightTab === "git"} onClick={() => setRightTab("git")} icon={<BranchIcon />} label="Git" />
               <TabButton isActive={rightTab === "editor"} onClick={() => setRightTab("editor")} icon={<CodeIcon className="size-3.5" />} label="Editor" />
+              <TabButton isActive={rightTab === "liveEdits"} onClick={() => setRightTab("liveEdits")} icon={<PencilIcon />} label="Live Edits" />
               <TabButton isActive={rightTab === "graph"} onClick={() => setRightTab("graph")} icon={<DiagramIcon />} label="Architecture" />
               {isReviewingPullRequest ? (
                 <TabButton isActive={rightTab === "pullRequest"} onClick={() => setRightTab("pullRequest")} icon={<PullRequestIcon />} label="PR Description" />
@@ -366,6 +372,8 @@ export function App() {
                     <GitPanel key={`git:${draft.parentId}`} scope={{ kind: "session", id: draft.parentId }} />
                   ) : rightTab === "editor" ? (
                     <IdePanel sessionId={draft.parentId} />
+                  ) : rightTab === "liveEdits" ? (
+                    <LiveEditsPanel key={`liveEdits:${draft.parentId}`} sessionId={draft.parentId} />
                   ) : rightTab === "graph" ? (
                     <ArchitecturePanel key={`graph:${draft.parentId}`} sessionId={draft.parentId} />
                   ) : rightTab === "checks" ? (
@@ -388,6 +396,8 @@ export function App() {
                     <GitPanel key={`git:${activeSessionId}`} scope={{ kind: "session", id: activeSessionId }} />
                   ) : rightTab === "editor" ? (
                     <IdePanel sessionId={activeSessionId} />
+                  ) : rightTab === "liveEdits" ? (
+                    <LiveEditsPanel key={`liveEdits:${activeSessionId}`} sessionId={activeSessionId} />
                   ) : rightTab === "pullRequest" ? (
                     <PullRequestPanel key={`pullRequest:${activeSessionId}`} sessionId={activeSessionId} />
                   ) : rightTab === "checks" ? (

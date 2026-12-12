@@ -10,6 +10,7 @@ export const SECTIONS: Section[] = [
   { pane: "diff", title: "Diff pane", hint: "Diff viewer and inline diffs in the chat", fields: ["fontFamily", "fontSize", "lineHeight", "background"] },
   { pane: "git", title: "Git", hint: "Branch tree, commit log and the files of a commit", fields: ["fontFamily", "fontSize", "lineHeight", "indent", "background"] },
   { pane: "editor", title: "Editor", hint: "Code editors of the Editor tab and the editor windows", fields: ["fontFamily", "fontSize", "lineHeight"] },
+  { pane: "liveEdits", title: "Live Edits", hint: "Diffs of the files the agent changes, in the Live Edits tab", fields: ["fontFamily", "fontSize", "lineHeight"] },
   { pane: "architecture", title: "Architecture", hint: "Text size the diagrams open with, and where the Save button puts them", fields: ["fontSize"] },
   { pane: "pullRequest", title: "PR Description", hint: "Description and conversation of the reviewed pull request", fields: ["fontFamily", "fontSize", "lineHeight"] },
   { pane: "checks", title: "Checks", hint: "List of the checks; their output follows the Terminal settings", fields: ["fontFamily", "fontSize"] },

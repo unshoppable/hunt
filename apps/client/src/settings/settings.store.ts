@@ -10,7 +10,7 @@ import { Keymap, type StoredKeymap } from "../common/keymap/keymap.value-object"
 import type { Shortcut } from "../common/keymap/shortcut.value-object";
 
 /** The configurable panes of the window; every tab of the inspector has one. */
-export type PaneKey = "sidebar" | "chat" | "changelist" | "diff" | "git" | "editor" | "architecture" | "pullRequest" | "checks" | "factory" | "terminal";
+export type PaneKey = "sidebar" | "chat" | "changelist" | "diff" | "git" | "editor" | "liveEdits" | "architecture" | "pullRequest" | "checks" | "factory" | "terminal";
 
 export type PaneSettings = {
   /** Text size in px. */
@@ -54,6 +54,7 @@ export const DEFAULT_PANES: Record<PaneKey, PaneSettings> = {
   diff: { fontSize: 16, lineHeight: 2, indent: 0, background: "#33373f", fontFamily: CODE_FONT_FAMILY },
   git: { fontSize: 14, lineHeight: 1.8, indent: 14, background: "#191a1c", fontFamily: UI_FONT_FAMILY },
   editor: { fontSize: 16, lineHeight: 2, indent: 0, background: "#33373f", fontFamily: CODE_FONT_FAMILY },
+  liveEdits: { fontSize: 16, lineHeight: 2, indent: 0, background: "#33373f", fontFamily: CODE_FONT_FAMILY },
   architecture: { fontSize: 12, lineHeight: 1.5, indent: 0, background: "#272c35", fontFamily: UI_FONT_FAMILY },
   pullRequest: { fontSize: 14, lineHeight: 1.6, indent: 0, background: "#272c35", fontFamily: UI_FONT_FAMILY },
   checks: { fontSize: 13, lineHeight: 1.5, indent: 0, background: "#272c35", fontFamily: UI_FONT_FAMILY },
@@ -512,7 +513,7 @@ function withDefaults(panes: Partial<Record<PaneKey, Partial<PaneSettings>>> | u
 }
 
 /** Current version of the persisted shape; `migrateSettings` brings older ones up to date. */
-export const SETTINGS_VERSION = 16;
+export const SETTINGS_VERSION = 17;
 
 /** Shape persisted up to version 6, which kept one field per resizable popup. */
 type Version6State = PersistedState & { usagesPopupSize?: PopupSize; fileSearchDialogSize?: PopupSize; subChatPopoverSize?: PopupSize };
@@ -595,17 +596,31 @@ function seedFromDiffPane(stored: PersistedState): PersistedState {
   return { ...stored, panes: { ...stored.panes, editor: { ...editor, ...stored.panes?.editor }, terminal: { ...terminal, ...stored.panes?.terminal } } };
 }
 
+/** The Live Edits tab came with version 17; it starts from the stored font of the editor, which it shows code like. */
+function seedFromEditorPane(stored: PersistedState): PersistedState {
+  const editor = stored.panes?.editor;
+  if (!editor) return stored;
+  const { fontSize, lineHeight, fontFamily } = editor;
+  const liveEdits = Object.fromEntries(Object.entries({ fontSize, lineHeight, fontFamily }).filter(([, value]) => value !== undefined));
+  return { ...stored, panes: { ...stored.panes, liveEdits: { ...liveEdits, ...stored.panes?.liveEdits } } };
+}
+
 /**
  * Brings a persisted state of an earlier `version` to the current shape: version 0 only knew one font size per pane,
  * versions 1 to 4 and 7 had defaults that are lifted to the current ones where the user never changed them, versions
  * 5 and 6 kept the size of each resizable popup in its own field, versions up to 8 named Catppuccin icons in their icon
  * rules, versions up to 13 kept remote settings that the infrastructure repository or the repository's hunt.json
- * configures now, up to version 14 the editor and the terminal used the diff pane's font, and up to version 15 the
- * guardrail folders were settings. Fields a version did not have (`showSummary`, `iconRules`, `folderIconRules`,
+ * configures now, up to version 14 the editor and the terminal used the diff pane's font, up to version 15 the
+ * guardrail folders were settings, and up to version 16 there was no Live Edits tab, which starts from the editor's font. Fields a version did not have (`showSummary`, `iconRules`, `folderIconRules`,
  * `confirmSessionDelete`, `diffLineScope`, `changelistScopes`, `graphExcludedFiles`, …) are filled in from the defaults
  * by `mergeSettings`.
  */
 export function migrateSettings(persisted: unknown, version: number): PersistedState {
+  if (version >= 17) return persisted as PersistedState;
+  return seedFromEditorPane(migrateToVersion16(persisted, version));
+}
+
+function migrateToVersion16(persisted: unknown, version: number): PersistedState {
   if (version >= 16) return persisted as PersistedState;
   return withoutGuardrailDirs(migrateToVersion15(persisted, version));
 }

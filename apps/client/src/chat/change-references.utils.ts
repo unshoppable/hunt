@@ -42,7 +42,7 @@ export function stripChangeMarker(reply: string): string {
 }
 
 /** `path` relative to the worktree at `basePath`; null for an absolute path outside it. */
-function worktreePath(path: string, basePath: string): string | null {
+export function worktreePath(path: string, basePath: string): string | null {
   const relative = basePath && path.startsWith(`${basePath}/`) ? path.slice(basePath.length + 1) : path.replace(/^\.\//, "");
   return relative.startsWith("/") ? null : relative;
 }

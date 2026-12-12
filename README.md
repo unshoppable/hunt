@@ -55,6 +55,8 @@ decision records that steer the agent.
 - **Change attribution.** Sessions sharing a worktree see only their own files; shared files carry a badge.
 - **Built-in IDE.** Project tree, Monaco panes with tabs, breadcrumbs, go-to-declaration, usages, inlay hints and
   diagnostics from the TypeScript 7 language server, WebStorm-style semantic coloring and folder colors.
+- **Live Edits tab.** Shows the files the agent changes while it changes them: one, two or four tiles, each with the
+  changed lines of a file as unified diffs; the next file replaces the tile changed the longest ago.
 - **Pull request reviews.** Pick an open PR, review its diff against the merge base, draft inline comments in the
   gutter and submit the review through `gh`.
 - **Architecture diagrams.** The agent writes a dependency graph of the change to `.hunt/diagrams/dependencies.react-flow.json` and C4, state,
@@ -556,6 +558,20 @@ to other or additional keys, flags two commands that share one and keeps the cha
 | ⇧F6 | "Rename…" in the project tree (also in the context menu): renames the selected file or folder with its usages; "New folder…" there creates a folder inside the selected one (unbound by default) |
 | ⌘P or double shift | "Go to File": fuzzy search over `git ls-files`, ranked by the best alignment of the query in the file name (exact name, name without extension, prefix and word starts first), then in the path; `dir/name` matches both parts, spaces are ignored; `name:12` jumps to line 12; the preview edits the file like an editor tab |
 | ⇧⌘F | "Find in Files": full-text search over the project files held in memory, a file with unsaved edits in its editor text (⌥C match case, ⌥W words, ⌥X regex, file mask); starts with the editor's selection; the preview edits the file like an editor tab |
+
+#### Live Edits
+
+The Live Edits tab (`live-edits/LiveEditsPanel.tsx`) follows the agent through the files it changes. Its changes are
+the diffs of the chat's completed tool calls, those of its subagents included (`liveEdits` in
+`live-edits/live-edits.utils.ts`), so a change a shell command made does not show. The exception is a deleted file:
+`watchDeletedFiles` (`live-edits/live-edits.store.ts`) compares every path the worktree watch names as created, removed
+or renamed during a turn with `HEAD` and records a file the worktree lacks; these are kept until the app quits, and a
+deleted file `HEAD` never had does not show. The toolbar picks one tile, two side by side or two by two
+(`liveEditTiles` of the session's inspector view). `placeTiles` gives a file the first free tile or else the one whose
+latest change is the oldest; further changes of a shown file stack in its tile, the latest scrolled to the top. ⇧⌘2 opens the
+picked tile's file (the clicked one, else the one changed last) in the editor window at its latest change and selects
+it in the project tree, as in the Diff tab. The diffs take font family, size
+and line height from *Settings → Live Edits*, which start from the editor's.
 
 #### Checks
 

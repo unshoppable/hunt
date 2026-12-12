@@ -4,11 +4,11 @@ import { onViewStateChange, snapshotOf, useIdeStore, type IdeSnapshot } from "..
 import { PaneLayout } from "../ide/pane-layout.value-object";
 
 /**
- * Views of the inspector pane: the changelist diff, the built-in editor, the component diagram, the reviewed pull
+ * Views of the inspector pane: the changelist diff, the built-in editor, the files the agent changes, the component diagram, the reviewed pull
  * request, the checks of hunt.json or the terminals, for a remote session also its VM's desktop, and for a session of
  * the swf poller the pipeline of its issue.
  */
-export type RightTab = "diff" | "git" | "editor" | "graph" | "pullRequest" | "desktop" | "checks" | "terminal" | "factory";
+export type RightTab = "diff" | "git" | "editor" | "liveEdits" | "graph" | "pullRequest" | "desktop" | "checks" | "terminal" | "factory";
 
 /** The changelist's tabs; `review` exists only for a pull request under review. */
 export type ChangeListTab = "changelist" | "shelf" | "review";
@@ -16,13 +16,16 @@ export type ChangeListTab = "changelist" | "shelf" | "review";
 /** How the Diff tab lays out a file's changes. */
 export type DiffMode = "split" | "unified";
 
+/** How many files the Live Edits tab shows at once: one, two side by side or four as two by two. */
+export type LiveEditTileCount = 1 | 2 | 4;
+
 /** The commits the Git tab's log lists: those reachable from `reference` whose message or author contains `text`. */
 export type GitLogFilter = { reference: string; text: string };
 
 /**
  * What the inspector of a session showed when it was left: the tab, the file selected in the Diff tab with its layout
  * and whether unchanged lines are collapsed, the changelist's tab (stored under the parent session only, for it and its
- * sub sessions), the Editor tab's panes, the Git tab's log filter, selected commit and file of that commit, the check
+ * sub sessions), the Editor tab's panes, the Live Edits tab's number of tiles, the Git tab's log filter, selected commit and file of that commit, the check
  * the Checks tab shows, the Terminal tab's active tab key and the run the Factory tab shows. Every window and
  * `hunt-client` read and set these here, so they hold also while the tab is not mounted.
  */
@@ -33,6 +36,7 @@ export type InspectorView = {
   diffCollapsed?: boolean;
   changeListTab?: ChangeListTab;
   editor?: IdeSnapshot;
+  liveEditTiles?: LiveEditTileCount;
   gitFilter?: GitLogFilter;
   gitCommit?: string | null;
   gitFile?: string | null;

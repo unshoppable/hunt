@@ -42,16 +42,22 @@ export function InlineDiff({
 /**
  * Unified diff of `path`, built from both texts or from a unified-diff `patch` whose hunk headers give the line numbers.
  * Lines are colored like the Monaco editors once the highlighter is prepared (see diff-highlighter.utils.ts) and plain
- * before.
+ * before. The font family is the surrounding one, the line height `--diff-line-height`.
  */
 export function HighlightedDiff({
   path,
   oldText,
   newText,
   patch,
-}: { path: string } & ({ oldText: string; newText: string; patch?: never } | { patch: string; oldText?: never; newText?: never })) {
+  fontSize,
+}: {
+  path: string;
+  /** The font size in px; without one the diff is sized like the tool activity of the chat. */
+  fontSize?: number;
+} & ({ oldText: string; newText: string; patch?: never } | { patch: string; oldText?: never; newText?: never })) {
   // Tool activity in the chat is monospace at 0.85em of the chat font (see .chat-mono in index.css).
-  const diffFontSize = useSettingsStore((state) => Math.round(state.panes.chat.fontSize * 0.85));
+  const chatFontSize = useSettingsStore((state) => Math.round(state.panes.chat.fontSize * 0.85));
+  const diffFontSize = fontSize ?? chatFontSize;
   const language = monacoLanguage(path);
   const loadFileModel = useContext(FileModelContext);
   const [highlighter, setHighlighter] = useState<DiffFileHighlighter | null>(null);

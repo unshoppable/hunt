@@ -87,6 +87,12 @@ describe("migrateSettings", () => {
     expect(migrateSettings({ aiLanguage: "English" }, 14)).toEqual({ aiLanguage: "English" });
   });
 
+  it("starts the Live Edits tab of version 16 from the editor's font and keeps its own values", () => {
+    const migrated = migrateSettings({ panes: { editor: { fontSize: 13, fontFamily: "Menlo" }, liveEdits: { fontSize: 11 } } }, 16);
+    expect(migrated.panes?.liveEdits).toEqual({ fontSize: 11, fontFamily: "Menlo" });
+    expect(migrateSettings({ panes: { diff: { fontSize: 12 } } }, 16).panes?.liveEdits).toBeUndefined();
+  });
+
   it("drops the guardrail folders of version 15", () => {
     expect(migrateSettings({ guardrailDirs: { rule: ".claude/rules", adr: "docs/adr" }, aiLanguage: "English" }, 15)).toEqual({ aiLanguage: "English" });
     expect(migrateSettings({ aiLanguage: "English" }, 15)).toEqual({ aiLanguage: "English" });

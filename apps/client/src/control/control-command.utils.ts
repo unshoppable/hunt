@@ -11,6 +11,7 @@ const RIGHT_TABS: { [Tab in RightTab]: Tab } = {
   diff: "diff",
   git: "git",
   editor: "editor",
+  liveEdits: "liveEdits",
   graph: "graph",
   pullRequest: "pullRequest",
   desktop: "desktop",
